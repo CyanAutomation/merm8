@@ -361,8 +361,12 @@ test("Cloudflare deployment reads credentials from the cloudflare environment", 
     deploymentStep?.env?.CLOUDFLARE_ACCOUNT_ID,
     "${{ vars.CLOUDFLARE_ACCOUNT_ID }}",
   );
-  assert.equal(workflow.on?.workflow_call?.secrets, undefined);
-  assert.equal(ciWorkflow.jobs?.["deploy-production"]?.secrets, undefined);
+  assert.deepEqual(workflow.on?.workflow_call?.secrets, {
+    CLOUDFLARE_API_TOKEN: { required: true },
+  });
+  assert.deepEqual(ciWorkflow.jobs?.["deploy-production"]?.secrets, {
+    CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}",
+  });
 });
 
 test("dependency review runs on pull requests with a pinned action", () => {
