@@ -5,6 +5,21 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    groups:
+      codeql-routine:
+        applies-to: version-updates
+        patterns:
+          - "github/codeql-action"
+          - "github/codeql-action/*"
+        update-types: [minor, patch]
+      actions-routine:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "github/codeql-action"
+          - "github/codeql-action/*"
+        update-types: [minor, patch]
   - package-ecosystem: gomod
     directory: /
     schedule:
@@ -15,8 +30,26 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    groups:
+      root-npm-dev-routine:
+        applies-to: version-updates
+        dependency-type: development
+        update-types: [minor, patch]
+      root-npm-prod-routine:
+        applies-to: version-updates
+        dependency-type: production
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /parser-node
     schedule:
       interval: weekly
       day: monday
+    groups:
+      parser-npm-dev-routine:
+        applies-to: version-updates
+        dependency-type: development
+        update-types: [minor, patch]
+      parser-npm-prod-routine:
+        applies-to: version-updates
+        dependency-type: production
+        update-types: [minor, patch]
