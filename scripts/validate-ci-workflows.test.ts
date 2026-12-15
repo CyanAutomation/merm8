@@ -414,7 +414,7 @@ test("Go module version includes the standard library vulnerability fix", () => 
   );
   assert.ok(goVersionMatch, "go.mod must declare the project Go version");
   assert.ok(
-    isVersionAtLeast(goVersionMatch[1], [1, 26, 11]),
-    "govulncheck reports reachable standard library vulnerabilities before Go 1.26.11",
+    isVersionAtLeast(goVersionMatch[1], [1, 26, 12]),
+    "govulncheck reports reachable standard library vulnerabilities before Go 1.26.12",
   );
 });
