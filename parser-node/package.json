@@ -11,7 +11,7 @@
     "parse": "node --experimental-strip-types parse.ts"
   },
   "dependencies": {
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.2.0",
     "mermaid": "^12.4.1"
   }
 }
