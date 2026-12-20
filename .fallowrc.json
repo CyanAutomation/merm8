@@ -13,6 +13,8 @@
       { "name": "mcp", "patterns": ["src/mcp/**"] },
       { "name": "worker", "patterns": ["worker/**"] },
       { "name": "parser-node", "patterns": ["parser-node/**"] },
+      { "name": "api-docs", "patterns": ["internal/api/swagger-tester.js"] },
+      { "name": "api-docs-tests", "patterns": ["internal/api/swagger-tester.test.js"] },
       { "name": "tooling", "patterns": ["scripts/**"] }
     ],
     "rules": [
@@ -24,6 +26,8 @@
       { "from": "worker", "allow": ["engine", "semantic", "mcp", "worker", "cache"] },
       { "from": "cache", "allow": ["cache"] },
       { "from": "parser-node", "allow": ["parser-node"] },
+      { "from": "api-docs", "allow": ["api-docs"] },
+      { "from": "api-docs-tests", "allow": ["api-docs", "api-docs-tests"] },
       {
         "from": "tooling",
         "allow": ["domain", "parser", "engine", "semantic", "mcp", "worker", "parser-node", "tooling"]

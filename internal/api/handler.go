@@ -65,6 +65,9 @@ var errParserUnavailable = errors.New("parser dependency unavailable")
 //go:embed swagger.html
 var swaggerHTML []byte
 
+//go:embed swagger-tester.js
+var swaggerTesterJS []byte
+
 // ParserInterface defines the contract for parsing Mermaid code.
 // It allows dependency injection of mock parsers in tests.
 type ParserInterface interface {
@@ -980,6 +983,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/analyze/sarif", h.AnalyzeSARIF)
 	mux.HandleFunc("GET /v1/spec", h.ServeSpec)
 	mux.HandleFunc("GET /v1/docs", h.ServeSwagger)
+	mux.HandleFunc("GET /v1/swagger-tester.js", h.ServeSwaggerTesterJS)
 	mux.HandleFunc("GET /v1/benchmark.html", h.ServeBenchmark)
 	mux.HandleFunc("GET /v1/config-versions", h.ConfigVersions)
 	mux.HandleFunc("GET /v1/version", h.Version)
@@ -2052,9 +2056,6 @@ func analyzeForSARIF(w http.ResponseWriter, r *http.Request, h *Handler) {
 	if configValidationErr != nil {
 		observeAnalyzeOutcome(configValidationErr.Code)
 		statusCode := http.StatusBadRequest
-		if configValidationErr.Code == "deprecated_config_format" {
-			statusCode = http.StatusBadRequest
-		}
 		report := sarif.TransformError(sarif.ErrorInfo{
 			Code:    configValidationErr.Code,
 			Message: configValidationErr.Message,
@@ -3571,6 +3572,11 @@ func (h *Handler) ServeSpec(w http.ResponseWriter, r *http.Request) {
 // ServeSwagger serves the Swagger UI HTML page.
 func (h *Handler) ServeSwagger(w http.ResponseWriter, r *http.Request) {
 	serveCacheableAsset(w, r, "text/html; charset=utf-8", swaggerHTML, "public, max-age=3600")
+}
+
+// ServeSwaggerTesterJS serves the interactive tester's reusable browser UI components.
+func (h *Handler) ServeSwaggerTesterJS(w http.ResponseWriter, r *http.Request) {
+	serveCacheableAsset(w, r, "text/javascript; charset=utf-8", swaggerTesterJS, "public, max-age=3600")
 }
 
 var cachedOpenAPISpec = struct {
