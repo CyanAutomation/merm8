@@ -1,11 +1,11 @@
-export function createTextElement(document, tagName, text, className = '') {
+function createTextElement(document, tagName, text, className = '') {
   const element = document.createElement(tagName);
   if (className) element.className = className;
   element.textContent = text == null ? '' : String(text);
   return element;
 }
 
-export function createResultMessage(document, { tone, heading, details = [] }) {
+function createResultMessage(document, { tone, heading, details = [] }) {
   const message = document.createElement('div');
   message.className = `result-message result-message--${tone}`;
   message.append(createTextElement(document, 'p', heading, 'result-message__heading'));
@@ -190,23 +190,27 @@ export function createAccessibleTabs({ tablist, tabs, panels }) {
   };
 }
 
+function getValidAnnouncement(result) {
+  const details = ['Valid diagram.'];
+  const diagramType = result['diagram-type'];
+  const issueCount = Array.isArray(result.issues) ? result.issues.length : 0;
+  if (diagramType) details.push(`Type: ${String(diagramType)}.`);
+  if (issueCount > 0) details.push(`${issueCount} lint issue${issueCount === 1 ? '' : 's'} found.`);
+  return details.join(' ');
+}
+
+function getSyntaxAnnouncement(result) {
+  const details = getSyntaxDetails(result['syntax-error']);
+  const suggestionCount = Array.isArray(result.suggestions) ? result.suggestions.length : 0;
+  if (suggestionCount > 0) {
+    details.push(`${suggestionCount} suggestion${suggestionCount === 1 ? '' : 's'} available.`);
+  }
+  return `Syntax error. ${details.join(' ')}`;
+}
+
 function getResultAnnouncement(result) {
-  if (result?.valid === true) {
-    const details = ['Valid diagram.'];
-    if (result['diagram-type']) details.push(`Type: ${String(result['diagram-type'])}.`);
-    if (Array.isArray(result.issues) && result.issues.length > 0) {
-      details.push(`${result.issues.length} lint issue${result.issues.length === 1 ? '' : 's'} found.`);
-    }
-    return details.join(' ');
-  }
-
-  if (result?.['syntax-error']) {
-    const details = getSyntaxDetails(result['syntax-error']);
-    const suggestions = Array.isArray(result.suggestions) ? result.suggestions : [];
-    if (suggestions.length > 0) details.push(`${suggestions.length} suggestion${suggestions.length === 1 ? '' : 's'} available.`);
-    return `Syntax error. ${details.join(' ')}`;
-  }
-
+  if (result?.valid === true) return getValidAnnouncement(result);
+  if (result?.['syntax-error']) return getSyntaxAnnouncement(result);
   if (result?.error) return `Error: ${getErrorMessage(result.error)}`;
   return 'The response did not include a validation result.';
 }
@@ -341,7 +345,7 @@ export function mountInteractiveTester(document = globalThis.document, window = 
 
   if (typeof window.SwaggerUIBundle === 'function') {
     window.ui = window.SwaggerUIBundle({
-      url: '/spec',
+      url: '/v1/spec',
       dom_id: '#swagger-ui',
       presets: [window.SwaggerUIBundle.presets.apis, window.SwaggerUIStandalonePreset],
       layout: 'StandaloneLayout',

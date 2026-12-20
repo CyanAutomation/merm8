@@ -12,7 +12,7 @@ func TestRegisterRoutesServesSwaggerTesterModule(t *testing.T) {
 	(&Handler{}).RegisterRoutes(mux)
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/v1/docs/swagger-tester.js", nil)
+	request := httptest.NewRequest(http.MethodGet, "/v1/swagger-tester.js", nil)
 	mux.ServeHTTP(recorder, request)
 
 	if recorder.Code != http.StatusOK {

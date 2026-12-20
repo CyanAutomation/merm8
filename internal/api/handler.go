@@ -983,7 +983,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/analyze/sarif", h.AnalyzeSARIF)
 	mux.HandleFunc("GET /v1/spec", h.ServeSpec)
 	mux.HandleFunc("GET /v1/docs", h.ServeSwagger)
-	mux.HandleFunc("GET /v1/docs/swagger-tester.js", h.ServeSwaggerTesterJS)
+	mux.HandleFunc("GET /v1/swagger-tester.js", h.ServeSwaggerTesterJS)
 	mux.HandleFunc("GET /v1/benchmark.html", h.ServeBenchmark)
 	mux.HandleFunc("GET /v1/config-versions", h.ConfigVersions)
 	mux.HandleFunc("GET /v1/version", h.Version)

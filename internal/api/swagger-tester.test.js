@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import {
   createAccessibleTabs,
   createTesterController,
+  mountInteractiveTester,
   renderAnalysisResult,
   renderHelpContent,
 } from './swagger-tester.js';
@@ -170,12 +171,35 @@ class FakeElement {
   focus() {
     this.ownerDocument.activeElement = this;
   }
+
+  querySelector(selector) {
+    return this.querySelectorMap?.get(selector) ?? null;
+  }
+
+  querySelectorAll(selector) {
+    return this.querySelectorAllMap?.get(selector) ?? [];
+  }
+
+  contains(element) {
+    let current = element;
+    while (current) {
+      if (current === this) return true;
+      current = current.parentNode;
+    }
+    return false;
+  }
+
+  closest(selector) {
+    if (selector === '[data-tester-action]' && this.dataset.testerAction) return this;
+    return this.parentNode?.closest?.(selector) ?? null;
+  }
 }
 
 class FakeDocument {
   constructor() {
     this.elementsById = new Map();
     this.createdElements = [];
+    this.interactiveTesterRoot = null;
   }
 
   createElement(tagName) {
@@ -197,6 +221,10 @@ class FakeDocument {
 
   getElementById(id) {
     return this.elementsById.get(id) || null;
+  }
+
+  querySelector(selector) {
+    return selector === '[data-interactive-tester]' ? this.interactiveTesterRoot : null;
   }
 }
 
@@ -236,6 +264,7 @@ function makeControllerFixture(fetchImpl) {
   const input = makeElement(document, 'textarea', 'custom-input');
   input.value = 'graph TD; A --> B';
   const output = makeElement(document, 'div', 'custom-output');
+  const helpOutput = makeElement(document, 'div', 'help-output');
   const status = makeElement(document, 'p', 'tester-status');
   const button = makeElement(document, 'button', 'validate-button');
   button.textContent = 'Validate Diagram';
@@ -245,7 +274,62 @@ function makeControllerFixture(fetchImpl) {
     baseUrl: 'https://example.test',
   });
 
-  return { controller, document, input, output, status, button };
+  return { controller, document, input, output, helpOutput, status, button };
+}
+
+function makeMountedTester(fetchImpl, { swaggerUI = true } = {}) {
+  const document = new FakeDocument();
+  const root = document.createElement('section');
+  const { tablist, tabs, panels } = makeTabs(document);
+  root.querySelectorMap = new Map([['[role="tablist"]', tablist]]);
+  root.querySelectorAllMap = new Map([
+    ['[role="tab"]', tabs],
+    ['[role="tabpanel"]', panels],
+  ]);
+  root.append(tablist, ...panels);
+  document.interactiveTesterRoot = root;
+
+  const input = makeElement(document, 'textarea', 'custom-input');
+  input.value = 'graph TD; A --> B';
+  const output = makeElement(document, 'div', 'custom-output');
+  const helpOutput = makeElement(document, 'div', 'help-output');
+  const status = makeElement(document, 'p', 'tester-status');
+  const analyzeButton = makeElement(document, 'button', 'validate-button');
+  analyzeButton.dataset.testerAction = 'analyze';
+  analyzeButton.dataset.inputId = 'custom-input';
+  analyzeButton.dataset.outputId = 'custom-output';
+  const helpButton = makeElement(document, 'button', 'load-help-button');
+  helpButton.dataset.testerAction = 'load-help';
+  helpButton.dataset.outputId = 'help-output';
+  const ignoredButton = makeElement(document, 'button', 'ignored-button');
+  root.append(input, output, helpOutput, status, analyzeButton, helpButton, ignoredButton);
+
+  let swaggerConfig;
+  const window = {
+    fetch: fetchImpl,
+    location: { origin: 'https://example.test' },
+  };
+  if (swaggerUI) {
+    window.SwaggerUIBundle = Object.assign((config) => {
+      swaggerConfig = config;
+      return { ready: true };
+    }, { presets: { apis: 'apis' } });
+    window.SwaggerUIStandalonePreset = 'standalone';
+  }
+
+  return {
+    document,
+    window,
+    root,
+    input,
+    output,
+    helpOutput,
+    status,
+    analyzeButton,
+    helpButton,
+    ignoredButton,
+    getSwaggerConfig: () => swaggerConfig,
+  };
 }
 
 test('tester fields have explicit labels and the tab panels expose selected state', async () => {
@@ -261,7 +345,7 @@ test('tester fields have explicit labels and the tab panels expose selected stat
   assert.match(html, /role="tab"[^>]+aria-selected="true"/);
   assert.match(html, /role="tabpanel"[^>]+aria-labelledby=/);
   assert.match(html, /id="tester-status"[^>]+role="status"[^>]+aria-live="polite"[^>]+aria-atomic="true"/);
-  assert.match(html, /type="module" src="\/v1\/docs\/swagger-tester\.js"/);
+  assert.match(html, /type="module" src="swagger-tester\.js"/);
   assert.doesNotMatch(html, /\bonclick=/i);
   assert.doesNotMatch(html, /aria-controls=/);
 });
@@ -359,6 +443,88 @@ test('network errors are rendered as text and announced once', async () => {
   assert.ok(fixture.status.textContent.includes(returnedText));
   assert.equal(fixture.status.textContentWrites, 1);
   assert.equal(fixture.button.disabled, false);
+});
+
+test('successful syntax-error responses announce details and suggestions once', async () => {
+  const fixture = makeControllerFixture(async () => ({
+    ok: true,
+    json: async () => ({
+      valid: false,
+      'syntax-error': { line: 2, message: 'Unexpected token' },
+      suggestions: ['Check the node label'],
+    }),
+  }));
+
+  await fixture.controller.testDiagram('custom-input', 'custom-output', fixture.button);
+
+  assert.match(fixture.status.textContent, /Syntax error/);
+  assert.match(fixture.status.textContent, /Line 2: Unexpected token/);
+  assert.match(fixture.status.textContent, /1 suggestion available/);
+  assert.equal(fixture.status.textContentWrites, 1);
+});
+
+test('load help announces success and safely renders returned text', async () => {
+  const returnedText = '<img src=x onerror="globalThis.pwned = true">';
+  const fixture = makeControllerFixture(async (url) => {
+    assert.equal(url, 'https://example.test/v1/analyze/help');
+    return {
+      ok: true,
+      json: async () => ({ 'diagram-types': { [returnedText]: { description: returnedText, example: returnedText } } }),
+    };
+  });
+
+  await fixture.controller.loadHelp('help-output', fixture.button);
+
+  assert.ok(fixture.helpOutput.textContent.includes(returnedText));
+  assert.equal(fixture.document.createdElements.filter((element) => element.tagName === 'IMG').length, 0);
+  assert.equal(fixture.status.textContent, 'Help and diagram examples loaded.');
+  assert.equal(fixture.status.textContentWrites, 1);
+  assert.equal(fixture.button.disabled, false);
+  assert.equal(fixture.button.textContent, 'Validate Diagram');
+});
+
+test('load help renders and announces HTTP errors once', async () => {
+  const returnedText = '<svg onload="globalThis.pwned = true">';
+  const fixture = makeControllerFixture(async () => ({
+    ok: false,
+    status: 503,
+    json: async () => ({ error: returnedText }),
+  }));
+
+  await fixture.controller.loadHelp('help-output', fixture.button);
+
+  assert.ok(fixture.helpOutput.textContent.includes(returnedText));
+  assert.ok(fixture.status.textContent.includes(returnedText));
+  assert.equal(fixture.status.textContentWrites, 1);
+  assert.equal(fixture.button.disabled, false);
+  assert.equal(fixture.document.createdElements.reduce((count, element) => count + element.innerHTMLWrites.length, 0), 0);
+});
+
+test('mounted tester actions call the versioned Swagger spec and test APIs', async () => {
+  const fixture = makeMountedTester(async (url) => ({
+    ok: true,
+    json: async () => url.endsWith('/help')
+      ? { 'diagram-types': { flowchart: { description: 'A flowchart', example: 'graph TD' } } }
+      : { valid: true, 'diagram-type': 'flowchart' },
+  }));
+  const mounted = mountInteractiveTester(fixture.document, fixture.window);
+
+  assert.equal(fixture.getSwaggerConfig().url, '/v1/spec');
+  assert.deepEqual(fixture.getSwaggerConfig().presets, ['apis', 'standalone']);
+  assert.equal(mounted.tabs.getSelectedTab().id, 'tester-tab-templates');
+
+  fixture.analyzeButton.dispatch('click');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(fixture.output.textContent, /Valid Diagram/);
+
+  fixture.helpButton.dispatch('click');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(fixture.helpOutput.textContent, /flowchart/);
+
+  fixture.ignoredButton.dispatch('click');
+  assert.equal(fixture.status.textContent, 'Help and diagram examples loaded.');
+  assert.equal(mountInteractiveTester(new FakeDocument(), fixture.window), null);
+  assert.equal(mountInteractiveTester(null, fixture.window), null);
 });
 
 test('help response fields render as text', () => {
