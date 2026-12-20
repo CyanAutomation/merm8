@@ -2056,9 +2056,6 @@ func analyzeForSARIF(w http.ResponseWriter, r *http.Request, h *Handler) {
 	if configValidationErr != nil {
 		observeAnalyzeOutcome(configValidationErr.Code)
 		statusCode := http.StatusBadRequest
-		if configValidationErr.Code == "deprecated_config_format" {
-			statusCode = http.StatusBadRequest
-		}
 		report := sarif.TransformError(sarif.ErrorInfo{
 			Code:    configValidationErr.Code,
 			Message: configValidationErr.Message,
