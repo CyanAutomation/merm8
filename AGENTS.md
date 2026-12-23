@@ -40,3 +40,35 @@ Parser-related and integration tests depend on the Node runtime and the `parser-
 - Avoid broad refactors unrelated to the task.
 - Prefer minimal diffs.
 - Keep API response fields and backward compatibility consistent unless the contract change is explicit.
+
+## Fallow changed-code review
+
+Keep the existing blocking new-only TypeScript audit and all Go, Node, security and workflow checks. Use the lockfile-installed Fallow executable after `npm ci` and `npm --prefix parser-node ci`; do not substitute an unpinned global tool.
+
+Before committing, stage the intended JavaScript or TypeScript changes, then run:
+
+```sh
+./node_modules/.bin/fallow audit --gate new-only --staged --format json
+```
+
+Before pushing or declaring the pull request ready, also audit the complete branch delta (not just the last staged edit). Refresh the target branch and regenerate the V8 test coverage used by CI; do not reuse stale coverage.
+
+Set `TARGET_BRANCH` to the confirmed PR target branch name (for example, `export TARGET_BRANCH=main` only for a PR targeting `main`). Ensure `origin` is the target repository; the fetch uses `FETCH_HEAD` from the explicitly fetched branch, not a possibly stale tracking ref. No target defaults are assumed.
+
+```sh
+(
+  set -e
+  : "${TARGET_BRANCH:?Set TARGET_BRANCH to the PR's actual target branch}"
+  git check-ref-format "refs/heads/$TARGET_BRANCH"
+  git fetch --no-tags origin "refs/heads/$TARGET_BRANCH"
+  base="$(git merge-base HEAD FETCH_HEAD)"
+  test -n "$base"
+  coverage_dir="$(mktemp -d)"
+  NODE_V8_COVERAGE="$coverage_dir" npm test
+  ./node_modules/.bin/fallow audit --gate new-only --base "$base" --coverage "$coverage_dir" --format json
+)
+```
+
+Run the full-branch audit after committing all intended changes. Stop if the target ref or merge base cannot be resolved, install or test fails, or the audit cannot complete.
+
+Inspect the structured verdict: exit 0 can include warnings; exit 1 indicates an error-level finding or failed gate; exit 2 or malformed/missing output means the audit did not complete. Fix genuine introduced findings, explain warnings or inherited findings, and report both audit scope and verdict. Never suppress a failed audit, broaden ignores or weaken thresholds to make a PR green. Trace callers and dynamic consumers before removing code; avoid unrelated debt cleanup. Fallow supplements rather than replaces the existing tests.
