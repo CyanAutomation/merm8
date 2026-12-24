@@ -55,6 +55,33 @@ export function findNodeLocation(lines: string[], id: string): SourceLocation | 
   return null;
 }
 
+export function readLocation(record: unknown): SourceLocation | null {
+  const location = asRecord(asRecord(record)?.location);
+  if (!location) return null;
+  const line = Number(location.line);
+  const column = Number(location.column);
+  if (!Number.isInteger(line) || !Number.isInteger(column) || line < 1 || column < 1) return null;
+  return { line, column };
+}
+
+export function locationAtSourceOffset(source: string, offset: number): SourceLocation | undefined {
+  if (!Number.isInteger(offset) || offset < 0 || offset > source.length) return undefined;
+  let line = 1;
+  let lineStart = 0;
+  for (let index = 0; index < offset; index++) {
+    const code = source.charCodeAt(index);
+    if (code === 13) {
+      line++;
+      if (index + 1 < offset && source.charCodeAt(index + 1) === 10) index++;
+      lineStart = index + 1;
+    } else if (code === 10) {
+      line++;
+      lineStart = index + 1;
+    }
+  }
+  return { line, column: offset - lineStart + 1 };
+}
+
 export function findEdgeLocation(lines: string[], from: string, to: string): SourceLocation | null {
   if (!from || !to) return null;
 
@@ -98,7 +125,7 @@ export function normalizeNodeID(id: unknown): string {
 
 export function extractSuppressions(source: string): Suppression[] {
   const suppressions: Suppression[] = [];
-  const lines = source.split(/\r?\n/);
+  const lines = source.split(/\r\n|\r|\n/);
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();

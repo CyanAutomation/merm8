@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Pinned the Node parser to Mermaid 13.0.0 and adapted its `prepare()` AST to the existing ParserAST contract; retained the v12 semantic baseline and added source locations for all supported diagram families.
 - The Swagger diagram tester now has labeled inputs, keyboard tabs, responsive layouts, single live result announcements, and text-only rendering for API responses.
 - OpenRouter semantic-review retries now honor bounded `Retry-After` hints and forward longer provider delays to callers.
 - Kaseki documentation and DRY workflows now submit to Soyuz with the scoped submission token and report admission without polling for execution completion.
@@ -57,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- Documented the Mermaid 13 parser adapter, v12 semantic baseline, and source-location behavior.
 - Distinguished the deployed Cloudflare Worker API contract from the larger local Go server API, including a dedicated Worker reference.
 - Reworked the README quick-starts, clarified Worker route authentication and public analysis behavior, and added automated checks for README local links.
 - Clarified README shell and CLI output expectations, replaced unprovided container-image setup guidance with source/API instructions, and added README anchor and scheduled external-link checks.

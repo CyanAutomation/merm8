@@ -1,0 +1,87 @@
+[
+  {
+    "name": "flowchart",
+    "source": "flowchart RL\n%% merm8-disable-next-line max-fanout\nsubgraph Cluster[\"Outer\"]\n  A[Alpha] -->|sync| B{Choice}\nend\nB -.-> C((Done))",
+    "v12Locations": {
+      "nodes": [["A", 4, 3], ["B", 4, 22], ["C", 6, 8]],
+      "edges": [["A", "B", 4, 3], ["B", "C", 6, 1]]
+    },
+    "expected": {
+      "type": "flowchart",
+      "direction": "RL",
+      "nodes": [["A", ""], ["B", ""], ["C", ""]],
+      "edges": [["A", "B", "arrow_point", null], ["B", "C", "arrow_point", null]],
+      "subgraphs": [{ "id": "Cluster", "label": "Outer", "nodes": ["A", "B"] }],
+      "suppressions": [{ "ruleId": "max-fanout", "scope": "next-line", "line": 2, "targetLine": 3 }],
+      "startStates": null
+    }
+  },
+  {
+    "name": "sequence",
+    "source": "sequenceDiagram\nparticipant Alice as A\nparticipant Bob\nAlice->>Bob: request\nBob-->>Alice: reply",
+    "v12Locations": {
+      "nodes": [["Alice", 2, 13], ["Bob", 3, 13]],
+      "edges": [["Alice", "Bob", null, null], ["Bob", "Alice", null, null]]
+    },
+    "expected": {
+      "type": "sequence",
+      "direction": "TD",
+      "nodes": [["Alice", ""], ["Bob", ""]],
+      "edges": [["Alice", "Bob", "solid", "request"], ["Bob", "Alice", "dotted", "reply"]],
+      "subgraphs": [],
+      "suppressions": [],
+      "startStates": null
+    }
+  },
+  {
+    "name": "class",
+    "source": "classDiagram\nclass Base\nclass Child\nBase <|-- Child\nChild *-- Item : owns",
+    "v12Locations": {
+      "nodes": [["Base", 2, 7], ["Child", 3, 7]],
+      "edges": [["Child", "Base", null, null], ["Child", "Item", null, null]]
+    },
+    "expected": {
+      "type": "class",
+      "direction": "TD",
+      "nodes": [["Base", ""], ["Child", ""]],
+      "edges": [["Child", "Base", "extension", null], ["Child", "Item", "composition", null]],
+      "subgraphs": [],
+      "suppressions": [],
+      "startStates": null
+    }
+  },
+  {
+    "name": "er",
+    "source": "erDiagram\nCUSTOMER ||--o{ ORDER : places\nORDER }o--|| ITEM : includes",
+    "v12Locations": {
+      "nodes": [["CUSTOMER", null, null], ["ORDER", null, null], ["ITEM", null, null]],
+      "edges": [["CUSTOMER", "ORDER", null, null], ["ORDER", "ITEM", null, null]]
+    },
+    "expected": {
+      "type": "er",
+      "direction": "TD",
+      "nodes": [["CUSTOMER", ""], ["ORDER", ""], ["ITEM", ""]],
+      "edges": [["CUSTOMER", "ORDER", "identifying", "places"], ["ORDER", "ITEM", "identifying", "includes"]],
+      "subgraphs": [],
+      "suppressions": [],
+      "startStates": null
+    }
+  },
+  {
+    "name": "state",
+    "source": "stateDiagram-v2\n[*] --> Ready\nReady --> Active: start\nActive --> [*]",
+    "v12Locations": {
+      "nodes": [["Ready", 2, 9], ["Active", 4, 1]],
+      "edges": [["Ready", "Active", null, null]]
+    },
+    "expected": {
+      "type": "state",
+      "direction": "TD",
+      "nodes": [["Ready", "Ready"], ["Active", "Active"]],
+      "edges": [["Ready", "Active", "transition", "start"]],
+      "subgraphs": [],
+      "suppressions": [],
+      "startStates": ["Ready"]
+    }
+  }
+]
