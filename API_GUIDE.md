@@ -837,7 +837,7 @@ The merm8 engine includes sixteen implemented rules across five diagram families
 #### `no-disconnected-nodes`
 
 - **Severity:** error
-- **Purpose:** Flags nodes that are not connected by any incoming or outgoing edge
+- **Purpose:** Flags nodes that are not connected by any incoming or outgoing edge, including standalone flowchart nodes written as a bare ID
 - **Configuration options:**
   - `enabled` (boolean, default: `true`)
   - `severity` (string: `error|warning|info`, default: `error`)

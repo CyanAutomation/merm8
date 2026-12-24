@@ -44,6 +44,28 @@ func TestEnhanceASTWithSourceAnalysis_DisconnectedNodes(t *testing.T) {
 	}
 }
 
+func TestEnhanceASTWithSourceAnalysis_BareStandaloneNode(t *testing.T) {
+	diagram := &model.Diagram{Type: model.DiagramTypeFlowchart}
+
+	EnhanceASTWithSourceAnalysis(diagram, "flowchart TD\n  orphan\n")
+
+	if !reflect.DeepEqual(diagram.SourceNodeIDs, []string{"orphan"}) {
+		t.Fatalf("expected bare standalone node in source IDs, got %v", diagram.SourceNodeIDs)
+	}
+	if !reflect.DeepEqual(diagram.DisconnectedNodeIDs, []string{"orphan"}) {
+		t.Fatalf("expected bare standalone node to be disconnected, got %v", diagram.DisconnectedNodeIDs)
+	}
+}
+
+func TestExtractAllNodeIDsFromSource_BareStandaloneNodeSyntax(t *testing.T) {
+	source := "flowchart TD\n  first\n  second;\n  end\n"
+
+	want := []string{"first", "second"}
+	if got := extractAllNodeIDsFromSource(source); !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected bare node IDs %v, got %v", want, got)
+	}
+}
+
 func TestEnhanceASTWithSourceAnalysis_PreservesCaseSensitiveNodeIdentity(t *testing.T) {
 	source := `graph TD
     A --> a`
