@@ -9,6 +9,7 @@ import (
 
 var mermaidKeywords = map[string]bool{
 	"graph":           true,
+	"flowchart":       true,
 	"subgraph":        true,
 	"end":             true,
 	"direction":       true,
@@ -99,6 +100,11 @@ func analyzeSourceNodes(source string) ([]string, []string) {
 		}
 
 		explicitDefs := extractExplicitNodeDefinitions(line)
+		if len(explicitDefs) == 0 {
+			if bareID := extractBareNodeDefinition(line); bareID != "" {
+				explicitDefs = append(explicitDefs, bareID)
+			}
+		}
 		for _, nodeID := range explicitDefs {
 			counts[nodeID]++
 			if !seen[nodeID] {
@@ -129,6 +135,19 @@ func analyzeSourceNodes(source string) ([]string, []string) {
 	// Sort for consistent output
 	sort.Strings(duplicates)
 	return nodeIDs, duplicates
+}
+
+// extractBareNodeDefinition recognizes Mermaid's standalone flowchart form:
+// a node ID on its own line, optionally terminated by a semicolon.
+func extractBareNodeDefinition(line string) string {
+	candidate := strings.TrimSpace(line)
+	if strings.HasSuffix(candidate, ";") {
+		candidate = strings.TrimSpace(strings.TrimSuffix(candidate, ";"))
+	}
+	if strings.Contains(candidate, ";") || !isValidNodeIDToken(candidate) || scanNodeIDEnd(candidate, 0) != len(candidate) || isKeyword(candidate) {
+		return ""
+	}
+	return candidate
 }
 
 type tokenSpan struct {

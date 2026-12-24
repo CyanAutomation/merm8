@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `no-disconnected-nodes` now detects bare standalone flowchart node definitions such as `orphan`.
+
 ### Added
 
 - JEV semantic review now selects a bounded A2UI reading order and density, and
