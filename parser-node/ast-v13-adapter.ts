@@ -1,6 +1,8 @@
 import type { DiagramType, RawRecord, SourceLocation } from "./ast-types.ts";
 import { locationAtSourceOffset } from "./ast-common.ts";
 
+const MAX_AST_NESTING_DEPTH = 200;
+
 /**
  * Mermaid's v13 parse AST is experimental. Keep its shape in this file and
  * adapt it to the small database shape consumed by the stable Merm8 extractors.
@@ -144,6 +146,9 @@ function adaptState(document: RawRecord, source: string): RawRecord {
   const edges = findAll(document, "Transition").map((transition) => {
     const from = readString(transition.from);
     const to = readString(transition.to);
+    if (!from || !to) {
+      throw new Error("Mermaid 13 Transition AST node is missing an endpoint");
+    }
     for (const id of [from, to]) {
       if (id && id !== "[*]" && !nodesById.has(id)) {
         nodesById.set(id, {
@@ -175,11 +180,14 @@ function findFirst(root: RawRecord, type: string): RawRecord | undefined {
 
 function findAll(root: RawRecord, type: string): RawRecord[] {
   const found: RawRecord[] = [];
-  const visit = (value: RawRecord): void => {
+  const visit = (value: RawRecord, depth: number): void => {
+    if (depth > MAX_AST_NESTING_DEPTH) {
+      throw new Error(`Mermaid AST exceeds maximum nesting depth (${MAX_AST_NESTING_DEPTH})`);
+    }
     if (value.type === type) found.push(value);
-    for (const child of records(value.children)) visit(child);
+    for (const child of records(value.children)) visit(child, depth + 1);
   };
-  visit(root);
+  visit(root, 0);
   return found;
 }
 

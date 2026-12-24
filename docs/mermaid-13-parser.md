@@ -29,6 +29,9 @@ suppression parser. Mermaid AST ranges provide UTF-16 source offsets for node,
 edge, participant, and relationship locations. Mermaid's structured parse
 diagnostics provide line and column values; offsets are converted using
 JavaScript string indexing when a diagnostic only provides a range.
+AST traversal is limited to 200 nested levels; exceeding that bound, or a
+state transition without both endpoints, returns an extraction error instead
+of a partial or malformed successful AST.
 
 ## Regression and maintenance
 

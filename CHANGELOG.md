@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Mermaid 13 adapter now rejects excessively nested ASTs and state transitions with missing endpoints instead of traversing without a bound or emitting malformed edges.
 - Guarded one-shot parser error inspection against results without error details.
 - Parser AST class and participant locations now include leading indentation in their source columns.
 - Parser cache entries now require successfully resolved parser and Mermaid version metadata; concurrent first parses share version discovery, while failed discovery bypasses caching and remains retryable.

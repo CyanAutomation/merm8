@@ -425,6 +425,30 @@ test("unsupported types and missing AST data fail explicitly instead of returnin
   }
 });
 
+test("Mermaid 13 adapter rejects AST nesting beyond its traversal bound", () => {
+  let nested: RawRecord = { type: "Leaf" };
+  for (let depth = 0; depth < 201; depth++) {
+    nested = { type: "Nested", children: [nested] };
+  }
+
+  assert.throws(
+    () => extractAST(parseDocument([nested]), "flowchart TD", "flowchart"),
+    /AST exceeds maximum nesting depth/,
+  );
+});
+
+test("Mermaid 13 adapter rejects state transitions missing either endpoint", () => {
+  for (const transition of [
+    { type: "Transition", from: "Ready" },
+    { type: "Transition", from: " ", to: "Ready" },
+  ]) {
+    assert.throws(
+      () => extractAST(parseDocument([transition]), "stateDiagram-v2", "state"),
+      /Transition AST node is missing an endpoint/,
+    );
+  }
+});
+
 test("parser CLI returns targeted hints for Graphviz syntax and tabs", () => {
   const result = parseThroughCli("digraph G {\n\tA -> B\n}");
 
