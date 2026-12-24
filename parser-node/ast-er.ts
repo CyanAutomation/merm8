@@ -1,4 +1,4 @@
-import { findNodeLocation } from "./ast-common.ts";
+import { findNodeLocation, readLocation } from "./ast-common.ts";
 import type { ParserAST, RawRecord } from "./ast-types.ts";
 
 export function extractERAST(
@@ -7,40 +7,61 @@ export function extractERAST(
   sourceLines: string[],
 ): ParserAST {
   const relationships = Array.isArray(db.relationships) ? db.relationships : [];
-
-  // Extract entity names from relationships
   const entityNames = new Set<string>();
-  for (const rel of relationships) {
-    // Entity names are prefixed with "entity-" and suffixed with "-N"
-    const entityA = String(rel.entityA || "").replace(/^entity-/, "").replace(/-\d+$/, "");
-    const entityB = String(rel.entityB || "").replace(/^entity-/, "").replace(/-\d+$/, "");
+  const entityLocations = new Map<string, ReturnType<typeof readLocation>>();
+  appendRelationshipEdges(ast, relationships, entityNames, entityLocations);
+  appendEntityNodes(ast, entityNames, entityLocations, sourceLines);
+  return ast;
+}
 
-    if (entityA) entityNames.add(entityA);
-    if (entityB) entityNames.add(entityB);
-
-    // Map relationship types
-    let relType = "identifying";
-    if (rel.relSpec?.relType === "NON_IDENTIFYING") {
-      relType = "non-identifying";
-    }
-
+function appendRelationshipEdges(
+  ast: ParserAST,
+  relationships: RawRecord[],
+  entityNames: Set<string>,
+  entityLocations: Map<string, ReturnType<typeof readLocation>>,
+): void {
+  for (const relationship of relationships) {
+    const entityA = decodeEntityID(relationship.entityA);
+    const entityB = decodeEntityID(relationship.entityB);
+    rememberEntity(entityNames, entityLocations, entityA, relationship.entityALocation);
+    rememberEntity(entityNames, entityLocations, entityB, relationship.entityBLocation);
     ast.edges.push({
       from: entityA,
       to: entityB,
-      type: relType,
-      label: String(rel.roleA || rel.roleB || ""),
+      type: relationship.relSpec?.relType === "NON_IDENTIFYING" ? "non-identifying" : "identifying",
+      label: String(relationship.roleA || relationship.roleB || ""),
+      ...(readLocation(relationship) || {}),
     });
   }
+}
 
-  // Add entities as nodes
+function decodeEntityID(value: unknown): string {
+  return String(value || "").replace(/^entity-/, "").replace(/-\d+$/, "");
+}
+
+function rememberEntity(
+  names: Set<string>,
+  locations: Map<string, ReturnType<typeof readLocation>>,
+  name: string,
+  location: unknown,
+): void {
+  if (!name) return;
+  names.add(name);
+  if (!locations.has(name)) locations.set(name, readLocation({ location }));
+}
+
+function appendEntityNodes(
+  ast: ParserAST,
+  entityNames: Set<string>,
+  entityLocations: Map<string, ReturnType<typeof readLocation>>,
+  sourceLines: string[],
+): void {
   for (const entityName of entityNames) {
-    const loc = findNodeLocation(sourceLines, entityName);
+    const loc = entityLocations.get(entityName) ?? findNodeLocation(sourceLines, entityName);
     ast.nodes.push({
       id: entityName,
       label: "",
       ...(loc || {}),
     });
   }
-
-  return ast;
 }

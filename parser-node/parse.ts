@@ -11,11 +11,8 @@ import { fileURLToPath } from "url";
 import readline from "readline";
 import parserPkg from "./package.json" with { type: "json" };
 import { extractAST } from "./ast-extract.ts";
+import { locationAtSourceOffset } from "./ast-common.ts";
 import type { DiagramType, MermaidRuntime, ParseResult, ParserAST, RawRecord } from "./ast-types.ts";
-
-// Set up a minimal DOM environment so that mermaid's DOMPurify dependency
-// initialises correctly in Node.js (it requires a window/document object).
-import { JSDOM } from "jsdom";
 
 type Mistake =
   | "graphviz"
@@ -45,16 +42,6 @@ function errorCode(error: unknown): string {
   return String(asRecord(error)?.code || "");
 }
 
-const { window: _win } = new JSDOM("<!DOCTYPE html>");
-const runtimeGlobals = globalThis as unknown as Record<string, unknown>;
-runtimeGlobals.window = _win;
-runtimeGlobals.document = _win.document;
-runtimeGlobals.Element = _win.Element;
-runtimeGlobals.HTMLElement = _win.HTMLElement;
-runtimeGlobals.DocumentFragment = _win.DocumentFragment;
-runtimeGlobals.NodeFilter = _win.NodeFilter;
-runtimeGlobals.Node = _win.Node;
-
 const versionInfoMode = process.argv.includes("--version-info");
 const workerMode = process.argv.includes("--worker");
 
@@ -62,8 +49,14 @@ let mermaidRuntime: MermaidRuntime | null = null;
 
 async function loadMermaid(): Promise<MermaidRuntime> {
   if (!mermaidRuntime) {
-    mermaidRuntime = (await import("mermaid/dist/mermaid.core.mjs")).default as MermaidRuntime;
-    mermaidRuntime.initialize({ startOnLoad: false });
+    const runtime = (await import("mermaid/dist/mermaid.core.mjs")).default as MermaidRuntime;
+    const configuredVersion = String(parserPkg?.dependencies?.mermaid || "").trim();
+    const runtimeVersion = String(runtime?.version || "").trim();
+    if (configuredVersion !== "13.0.0" || (runtimeVersion && runtimeVersion !== "13.0.0")) {
+      throw new Error(`unsupported Mermaid runtime version: expected 13.0.0, got ${runtimeVersion || configuredVersion || "unknown"}`);
+    }
+    runtime.initialize({ startOnLoad: false });
+    mermaidRuntime = runtime;
   }
   return mermaidRuntime;
 }
@@ -241,12 +234,22 @@ function parseError(message: string, line = 0, column = 0): ParseResult {
 async function parseWithRuntime(mermaid: MermaidRuntime, input: string): Promise<ParseResult> {
   const detected = detectDiagramType(mermaid, input);
   if (detected.error) return detected.error;
-  const syntaxError = await validateSyntax(mermaid, input);
-  if (syntaxError) return syntaxError;
-
   const diagramType = normalizeDiagramType(detected.diagramType);
+  if (diagramType === "unknown") {
+    return parseError(`unsupported Mermaid diagram type: ${String(detected.diagramType || "unknown")}`);
+  }
+
+  let prepared: { parse?: unknown };
   try {
-    const ast = await extractAST(mermaid.mermaidAPI, input, diagramType);
+    prepared = await mermaid.prepare(input);
+  } catch (err) {
+    const details = syntaxErrorDetails(err, input);
+    const message = buildParseErrorMessage(details.message, detectCommonMistakes(input));
+    return parseError(message, details.line, details.column);
+  }
+
+  try {
+    const ast = extractAST(prepared?.parse, input, diagramType);
     return { valid: true, diagram_type: diagramType, ast };
   } catch (err) {
     return parseError("AST extraction failed in parser runtime: " + errorMessage(err));
@@ -258,33 +261,27 @@ function detectDiagramType(
   input: string,
 ): { diagramType?: string; error?: ParseResult } {
   try {
-    return { diagramType: mermaid.detectType(input, { suppressErrors: false }) };
+    return { diagramType: mermaid.detectType(input) };
   } catch (err) {
-    const base = errorMessage(err);
-    const hint = buildErrorHint(base, detectCommonMistakes(input));
-    return { error: parseError(`${base}. ${hint}`) };
+    const details = syntaxErrorDetails(err, input);
+    const hint = buildErrorHint(details.message, detectCommonMistakes(input));
+    return { error: parseError(`${details.message}. ${hint}`, details.line, details.column) };
   }
 }
 
-async function validateSyntax(mermaid: MermaidRuntime, input: string): Promise<ParseResult | null> {
-  try {
-    await mermaid.parse(input);
-    return null;
-  } catch (err) {
-    const details = syntaxErrorDetails(err);
-    const message = buildParseErrorMessage(details.message, detectCommonMistakes(input));
-    return parseError(message, details.line, details.column);
-  }
-}
-
-function syntaxErrorDetails(error: unknown): { message: string; line: number; column: number } {
-  const { message: rawMessage, hash: rawHash } = asRecord(error) ?? {};
-  const { loc: rawLocation } = asRecord(rawHash) ?? {};
-  const { first_line: rawLine, first_column: rawColumn } = asRecord(rawLocation) ?? {};
+function syntaxErrorDetails(error: unknown, source = ""): { message: string; line: number; column: number } {
+  const record = asRecord(error) ?? {};
+  const diagnostics = Array.isArray(record.diagnostics) ? asRecord(record.diagnostics[0]) : null;
+  const range = asRecord(diagnostics?.range);
+  const offset = Number(range?.start ?? record.offset);
+  const derivedLocation = locationAtSourceOffset(source, offset);
+  const rawLine = Number(record.line);
+  const rawColumn = Number(record.column);
+  const rawMessage = record.shortMessage ?? diagnostics?.message ?? record.message;
   return {
     message: rawMessage ? String(rawMessage) : String(error),
-    line: Number(rawLine ?? 0),
-    column: Number(rawColumn ?? 0),
+    line: Number.isFinite(rawLine) && rawLine > 0 ? rawLine : derivedLocation?.line ?? 0,
+    column: Number.isFinite(rawColumn) && rawColumn > 0 ? rawColumn : derivedLocation?.column ?? 0,
   };
 }
 

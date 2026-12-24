@@ -1,4 +1,4 @@
-import { findNodeLocation } from "./ast-common.ts";
+import { findNodeLocation, readLocation } from "./ast-common.ts";
 import type { ParserAST, RawRecord } from "./ast-types.ts";
 
 export function extractStateAST(
@@ -19,7 +19,7 @@ function appendStateNodes(ast: ParserAST, nodes: RawRecord[], sourceLines: strin
     const id = String(node.id || "").trim();
     if (id === "root_start" || id === "root_end") continue;
 
-    const loc = findNodeLocation(sourceLines, id);
+    const loc = readLocation(node) ?? findNodeLocation(sourceLines, id);
     ast.nodes.push({
       id,
       label: String(node.label || ""),
@@ -46,6 +46,7 @@ function appendStateEdges(ast: ParserAST, edges: RawRecord[]): string[] {
       to,
       type: "transition",
       label: String(edge.label || ""),
+      ...(readLocation(edge) || {}),
     });
   }
   return startTransitions;

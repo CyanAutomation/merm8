@@ -1,4 +1,4 @@
-import { extractNamedDefinitions } from "./ast-common.ts";
+import { extractNamedDefinitions, readLocation } from "./ast-common.ts";
 import type { ParserAST, RawRecord } from "./ast-types.ts";
 
 const relationTypes: Partial<Record<number, string>> = {
@@ -16,7 +16,14 @@ export function extractClassAST(
 ): ParserAST {
   const relations = Array.isArray(db.relations) ? db.relations : [];
   appendClassRelations(ast, relations);
-  appendClassNodes(ast, extractNamedDefinitions(sourceLines, /^class\s+(\w+)/i));
+  const parsedClasses = Array.isArray(db.classes) ? db.classes : [];
+  const definitions = parsedClasses.length > 0
+    ? parsedClasses.map((classNode) => ({
+      id: String(classNode.id || "").trim(),
+      ...(readLocation(classNode) || {}),
+    })).filter(({ id }) => id.length > 0)
+    : extractNamedDefinitions(sourceLines, /^class\s+(\w+)/i);
+  appendClassNodes(ast, definitions);
   return ast;
 }
 
@@ -31,6 +38,7 @@ function appendClassRelations(ast: ParserAST, relations: RawRecord[]): void {
       from: inheritance ? id2 : id1,
       to: inheritance ? id1 : id2,
       type,
+      ...(readLocation(relation) || {}),
     });
   }
 }

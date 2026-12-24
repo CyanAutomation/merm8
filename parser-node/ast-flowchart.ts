@@ -1,4 +1,4 @@
-import { extractLabel, findEdgeLocation, findNodeLocation, normalizeFlowchartDirection, normalizeNodeID } from "./ast-common.ts";
+import { extractLabel, findEdgeLocation, findNodeLocation, normalizeFlowchartDirection, normalizeNodeID, readLocation } from "./ast-common.ts";
 import type { ParserAST, RawRecord } from "./ast-types.ts";
 
 export function extractFlowchartAST(ast: ParserAST, db: RawRecord, sourceLines: string[]): ParserAST {
@@ -16,7 +16,7 @@ function addFlowchartEdges(ast: ParserAST, db: RawRecord, sourceLines: string[])
     const toOriginal = String(e.end ?? e.to ?? "");
     const from = normalizeNodeID(fromOriginal);
     const to = normalizeNodeID(toOriginal);
-    const edgeLoc = findEdgeLocation(sourceLines, fromOriginal, toOriginal);
+    const edgeLoc = readLocation(e) ?? findEdgeLocation(sourceLines, fromOriginal, toOriginal);
     ast.edges.push({
       from,
       to,
@@ -48,7 +48,7 @@ function addExplicitFlowchartNodes(
     const normalizedID = normalizeNodeID(id);
     if (!edgeNodeIds.has(normalizedID) || seen.has(normalizedID)) continue;
     seen.add(normalizedID);
-    const nodeLoc = findNodeLocation(sourceLines, id);
+    const nodeLoc = readLocation(value) ?? findNodeLocation(sourceLines, id);
     ast.nodes.push({
       id: normalizedID,
       label: extractLabel(value),
