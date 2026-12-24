@@ -118,7 +118,7 @@ jobs:
           done
 
           (cd dist && sha256sum merm8-"$RELEASE_VERSION"-linux-*.tar.gz > SHA256SUMS)
-          sha256sum --check dist/SHA256SUMS
+          (cd dist && sha256sum --check SHA256SUMS)
       - name: Create release notes
         env:
           RELEASE_VERSION: ${{ inputs.version }}
