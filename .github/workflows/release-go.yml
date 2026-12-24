@@ -1,0 +1,149 @@
+name: Go release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Project release tag, for example v1.7
+        required: true
+        type: string
+      rollback_tag:
+        description: Previous source tag to include as the rollback reference
+        required: true
+        default: v1.6
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: parser-node/package-lock.json
+      - name: Validate release and rollback tags
+        id: tags
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          ROLLBACK_TAG: ${{ inputs.rollback_tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+$ ]]; then
+            echo 'Release version must use the project tag format vMAJOR.MINOR.' >&2
+            exit 1
+          fi
+          if [[ ! "$ROLLBACK_TAG" =~ ^v[0-9]+\.[0-9]+$ ]]; then
+            echo 'Rollback reference must be a project tag in vMAJOR.MINOR format.' >&2
+            exit 1
+          fi
+          if [[ "$RELEASE_VERSION" == "$ROLLBACK_TAG" ]]; then
+            echo 'Release and rollback tags must be different.' >&2
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_VERSION"; then
+            echo "Release tag $RELEASE_VERSION already exists." >&2
+            exit 1
+          fi
+          rollback_commit="$(git rev-parse "$ROLLBACK_TAG^{commit}")"
+          printf 'rollback_commit=%s\n' "$rollback_commit" >> "$GITHUB_OUTPUT"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install locked parser dependencies
+        run: npm --prefix parser-node ci
+      - name: Run Go unit and integration tests
+        env:
+          PARSER_SCRIPT: ./parser-node/parse.ts
+          PARSER_CONCURRENCY_LIMIT: "1"
+        run: |
+          go test ./...
+          go test -tags=integration ./cmd/server ./internal/api -count=1 -timeout=10m
+      - name: Build Linux API and CLI bundles
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          BUILD_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          release_root="$RUNNER_TEMP/release"
+          mkdir -p "$release_root" dist
+          build_time="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+
+          for arch in amd64 arm64; do
+            bundle="$release_root/merm8-$RELEASE_VERSION-linux-$arch"
+            mkdir -p "$bundle/parser-node"
+            GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
+              -ldflags="-s -w -X main.appVersion=$RELEASE_VERSION -X main.buildCommit=$BUILD_COMMIT -X main.buildTime=$build_time" \
+              -o "$bundle/merm8-server" ./cmd/server
+            GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
+              -ldflags='-s -w' -o "$bundle/merm8-cli" ./cmd/merm8-cli
+
+            cp go.mod LICENSE README.md API_GUIDE.md "$bundle/"
+            cp parser-node/parse.ts parser-node/ast-*.ts \
+              parser-node/package.json parser-node/package-lock.json \
+              "$bundle/parser-node/"
+            cat > "$bundle/RELEASE-README.md" <<'EOF'
+          # Merm8 Go, API, and CLI bundle
+
+          This bundle contains the Merm8 API server, CLI, and the version-pinned Mermaid parser bridge.
+
+          Requirements: Linux for the selected architecture and Node.js 26.x.
+
+          From this directory, install the parser runtime with `npm ci --prefix parser-node`.
+          Start the API server with `PARSER_SCRIPT=./parser-node/parse.ts ./merm8-server`.
+          Run the local CLI with `./merm8-cli --format json path/to/diagram.mmd`.
+          The API reports its build version and commit at `GET /v1/version`.
+
+          Verify the published archives from the release download directory with `sha256sum --check SHA256SUMS`.
+          EOF
+            tar -czf "dist/merm8-$RELEASE_VERSION-linux-$arch.tar.gz" \
+              -C "$release_root" "merm8-$RELEASE_VERSION-linux-$arch"
+          done
+
+          (cd dist && sha256sum merm8-"$RELEASE_VERSION"-linux-*.tar.gz > SHA256SUMS)
+          sha256sum --check dist/SHA256SUMS
+      - name: Create release notes
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          ROLLBACK_TAG: ${{ inputs.rollback_tag }}
+          ROLLBACK_COMMIT: ${{ steps.tags.outputs.rollback_commit }}
+        run: |
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          ## Merm8 $RELEASE_VERSION
+
+          Linux API server and CLI bundles for amd64 and arm64. Each archive includes the parser bridge and instructions to install its locked runtime dependencies. SHA256SUMS covers both archives.
+
+          This release includes the Mermaid 13.0.0 parser adapter and the standalone flowchart node detection fix.
+
+          **Rollback reference:** [$ROLLBACK_TAG](https://github.com/$GITHUB_REPOSITORY/tree/$ROLLBACK_TAG), source commit [$ROLLBACK_COMMIT](https://github.com/$GITHUB_REPOSITORY/commit/$ROLLBACK_COMMIT). This release has no prebuilt rollback archive; restore the referenced source and rebuild it.
+          EOF
+      - name: Publish GitHub release and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "$RELEASE_VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Merm8 $RELEASE_VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            dist/merm8-"$RELEASE_VERSION"-linux-amd64.tar.gz \
+            dist/merm8-"$RELEASE_VERSION"-linux-arm64.tar.gz \
+            dist/SHA256SUMS

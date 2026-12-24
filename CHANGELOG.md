@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Swagger diagram tester now has labeled inputs, keyboard tabs, responsive layouts, single live result announcements, and text-only rendering for API responses.
 - OpenRouter semantic-review retries now honor bounded `Retry-After` hints and forward longer provider delays to callers.
 - Kaseki documentation and DRY workflows now submit to Soyuz with the scoped submission token and report admission without polling for execution completion.
-- Release creation is manual through GitHub's Releases UI; the repository no longer defines an automated release workflow.
+- Go/API/CLI releases can be published from `main` with Linux amd64 and arm64 bundles, SHA-256 checksums, and a prior source-tag rollback reference.
 - Raised the minimum Node.js version for parser and project tooling to 26.
 - Worker deterministic analysis endpoints now share a 120-request-per-source-IP-per-minute limit.
 - Per-request Go parser memory profiles now use one-shot subprocesses; only the configured profile uses retained workers.
