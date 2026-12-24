@@ -448,10 +448,17 @@ test("Go release workflow tests, packages, checksums, and publishes API and CLI 
     "build-and-release"
   ]!.steps!;
   const commands = steps.map((step) => step.run ?? "").join("\n");
+  const releaseNotes =
+    steps.find((step) => step.name === "Create release notes")?.run ?? "";
 
   assert.match(
     commands,
     /npm --prefix parser-node ci[\s\S]*go test \.\/\.\.\.[\s\S]*GOOS=linux[\s\S]*GOARCH[\s\S]*merm8-server[\s\S]*merm8-cli[\s\S]*sha256sum[\s\S]*ROLLBACK_TAG[\s\S]*gh release create[\s\S]*--target "\$GITHUB_SHA"/,
+  );
+  assert.doesNotMatch(
+    releaseNotes,
+    /`/,
+    "release notes must not turn Markdown into shell substitutions",
   );
 });
 

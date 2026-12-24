@@ -125,11 +125,11 @@ jobs:
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           ## Merm8 $RELEASE_VERSION
 
-          Linux API server and CLI bundles for amd64 and arm64. Each archive includes the parser bridge and instructions to install its locked runtime dependencies. `SHA256SUMS` covers both archives.
+          Linux API server and CLI bundles for amd64 and arm64. Each archive includes the parser bridge and instructions to install its locked runtime dependencies. SHA256SUMS covers both archives.
 
           This release includes the Mermaid 13.0.0 parser adapter and the standalone flowchart node detection fix.
 
-          **Rollback reference:** [`$ROLLBACK_TAG`](https://github.com/$GITHUB_REPOSITORY/tree/$ROLLBACK_TAG), source commit [`$ROLLBACK_COMMIT`](https://github.com/$GITHUB_REPOSITORY/commit/$ROLLBACK_COMMIT). This release has no prebuilt rollback archive; restore the referenced source and rebuild it.
+          **Rollback reference:** [$ROLLBACK_TAG](https://github.com/$GITHUB_REPOSITORY/tree/$ROLLBACK_TAG), source commit [$ROLLBACK_COMMIT](https://github.com/$GITHUB_REPOSITORY/commit/$ROLLBACK_COMMIT). This release has no prebuilt rollback archive; restore the referenced source and rebuild it.
           EOF
       - name: Publish GitHub release and checksums
         env:
