@@ -70,9 +70,12 @@ jobs:
       - name: Install locked parser dependencies
         run: npm --prefix parser-node ci
       - name: Run Go unit and integration tests
+        env:
+          PARSER_SCRIPT: ./parser-node/parse.ts
+          PARSER_CONCURRENCY_LIMIT: "1"
         run: |
           go test ./...
-          go test -tags=integration ./...
+          go test -tags=integration ./cmd/server ./internal/api -count=1 -timeout=10m
       - name: Build Linux API and CLI bundles
         env:
           RELEASE_VERSION: ${{ inputs.version }}

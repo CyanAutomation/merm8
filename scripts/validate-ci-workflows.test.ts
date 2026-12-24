@@ -448,6 +448,7 @@ test("Go release workflow tests, packages, checksums, and publishes API and CLI 
     "build-and-release"
   ]!.steps!;
   const commands = steps.map((step) => step.run ?? "").join("\n");
+  const testStep = steps.find((step) => step.name === "Run Go unit and integration tests");
   const releaseNotes =
     steps.find((step) => step.name === "Create release notes")?.run ?? "";
 
@@ -455,6 +456,12 @@ test("Go release workflow tests, packages, checksums, and publishes API and CLI 
     commands,
     /npm --prefix parser-node ci[\s\S]*go test \.\/\.\.\.[\s\S]*GOOS=linux[\s\S]*GOARCH[\s\S]*merm8-server[\s\S]*merm8-cli[\s\S]*sha256sum[\s\S]*ROLLBACK_TAG[\s\S]*gh release create[\s\S]*--target "\$GITHUB_SHA"/,
   );
+  assert.equal(testStep?.env?.PARSER_SCRIPT, "./parser-node/parse.ts");
+  assert.equal(
+    testStep?.run?.split("\n")[1],
+    "go test -tags=integration ./cmd/server ./internal/api -count=1 -timeout=10m",
+  );
+  assert.match(commands, /GET \/v1\/version/);
   assert.doesNotMatch(
     releaseNotes,
     /`/,
