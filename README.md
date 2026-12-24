@@ -238,4 +238,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [IMPLEMENTATION_GUIDE.md](IMPLEMENTATION
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. For bugs and feature requests, use [GitHub Issues](https://github.com/CyanAutomation/merm8/issues). The project is licensed under [Apache-2.0](LICENSE).
 
-Create releases manually through GitHub's Releases UI. See [Releases](https://github.com/CyanAutomation/merm8/releases) and the [Changelog](CHANGELOG.md) for release history.
+Create Go/API/CLI releases by manually dispatching the [Go release workflow](.github/workflows/release-go.yml) from `main`. It builds Linux amd64 and arm64 bundles, attaches `SHA256SUMS`, and records a prior source tag as the rollback reference. See [Releases](https://github.com/CyanAutomation/merm8/releases) and the [Changelog](CHANGELOG.md) for release history.

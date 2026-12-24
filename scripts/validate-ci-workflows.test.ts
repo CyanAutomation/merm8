@@ -18,9 +18,16 @@ type Workflow = {
   on?: {
     pull_request?: { branches?: string[]; paths?: string[] };
     push?: { branches?: string[]; tags?: string[] };
+    workflow_dispatch?: {
+      inputs?: Record<
+        string,
+        { description?: string; required?: boolean; type?: string; default?: string }
+      >;
+    };
     schedule?: Array<{ cron?: string }>;
     workflow_call?: { secrets?: Record<string, unknown> };
   };
+  permissions?: Record<string, string>;
   concurrency?: {
     group?: string;
     "cancel-in-progress"?: boolean | string;
@@ -405,6 +412,46 @@ test("Go vulnerability scanning runs on PRs and a schedule with a pinned tool", 
   assert.match(
     scan?.run ?? "",
     /go run golang\.org\/x\/vuln\/cmd\/govulncheck@v1\.9\.0 \.\/\.\.\./,
+  );
+});
+
+test("Go release is manually dispatched from main with explicit release references", () => {
+  const workflow = readWorkflow(".github/workflows/release-go.yml");
+  const release = workflow.jobs!["build-and-release"]!;
+  const dispatch = workflow.on?.workflow_dispatch;
+  const inputs = dispatch?.inputs ?? {};
+
+  assert.ok(dispatch, "release must be manually dispatched");
+  assert.deepEqual(Object.keys(workflow.on ?? {}), ["workflow_dispatch"]);
+  assert.deepEqual(
+    [inputs.version?.required, inputs.rollback_tag?.required, inputs.rollback_tag?.default],
+    [true, true, "v1.6"],
+  );
+  assert.equal(release.if, "github.ref == 'refs/heads/main'");
+});
+
+test("Go release workflow keeps permissions scoped to its release job", () => {
+  const workflow = readWorkflow(".github/workflows/release-go.yml");
+  const release = workflow.jobs!["build-and-release"]!;
+
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.deepEqual(release.permissions, { contents: "write" });
+  assert.deepEqual(
+    Object.keys(workflow.jobs ?? {}),
+    ["build-and-release"],
+    "release workflow must not define a Worker deployment job",
+  );
+});
+
+test("Go release workflow tests, packages, checksums, and publishes API and CLI assets", () => {
+  const steps = readWorkflow(".github/workflows/release-go.yml").jobs![
+    "build-and-release"
+  ]!.steps!;
+  const commands = steps.map((step) => step.run ?? "").join("\n");
+
+  assert.match(
+    commands,
+    /npm --prefix parser-node ci[\s\S]*go test \.\/\.\.\.[\s\S]*GOOS=linux[\s\S]*GOARCH[\s\S]*merm8-server[\s\S]*merm8-cli[\s\S]*sha256sum[\s\S]*ROLLBACK_TAG[\s\S]*gh release create[\s\S]*--target "\$GITHUB_SHA"/,
   );
 });
 
