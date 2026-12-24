@@ -462,6 +462,7 @@ test("Go release workflow tests, packages, checksums, and publishes API and CLI 
     "go test -tags=integration ./cmd/server ./internal/api -count=1 -timeout=10m",
   );
   assert.match(commands, /GET \/v1\/version/);
+  assert.match(commands, /\(cd dist && sha256sum --check SHA256SUMS\)/);
   assert.doesNotMatch(
     releaseNotes,
     /`/,
