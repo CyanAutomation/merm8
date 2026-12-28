@@ -1,7 +1,8 @@
 {
-  "minimumVersion": "3.33.1",
+  "minimumVersion": "4.0.1",
   "audit": {
-    "gate": "new-only"
+    "gate": "new-only",
+    "gateTestFiles": true
   },
   "boundaries": {
     "zones": [
@@ -48,6 +49,9 @@
     "ignore": ["cmd/server/testdata/fixtures/parser/**"]
   },
   "rules": {
+    "high-cognitive-complexity": "error",
+    "high-crap-score": "error",
+    "high-cyclomatic-complexity": "error",
     "policy-violation": "off"
   }
 }

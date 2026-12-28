@@ -1,0 +1,9 @@
+{
+  "name": "merm8-fallow-v3-health-compat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned Fallow v3.59.1 compatibility runner for Merm8's existing health gate",
+  "devDependencies": {
+    "fallow": "3.59.1"
+  }
+}

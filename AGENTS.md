@@ -48,15 +48,15 @@ Parser-related and integration tests depend on the Node runtime and the `parser-
 
 ## Fallow changed-code review
 
-Keep the existing blocking new-only TypeScript audit and all Go, Node, security and workflow checks. Use the lockfile-installed Fallow executable after `npm ci` and `npm --prefix parser-node ci`; do not substitute an unpinned global tool.
+Keep the existing blocking new-only TypeScript audit and all Go, Node, security and workflow checks. Use the lockfile-installed Fallow executable at exactly `4.0.1` after `npm ci`, `npm --prefix parser-node ci`, and `npm --prefix fallow-v3-compat ci`; do not substitute an unpinned global tool. Keep `.fallowrc.json`'s health thresholds, exclusions, boundaries, severities, and audit gate unchanged when updating the CLI. Keep the pinned v3.59.1 health compatibility gate until captured v3/v4 health fixtures show parity.
 
 Before committing, stage the intended JavaScript or TypeScript changes, then run:
 
 ```sh
-./node_modules/.bin/fallow audit --gate new-only --staged --format json
+./node_modules/.bin/fallow audit --gate new-only --fail-on-parse-error --staged --format json
 ```
 
-Before pushing or declaring the pull request ready, also audit the complete branch delta (not just the last staged edit). Refresh the target branch and regenerate the V8 test coverage used by CI; do not reuse stale coverage.
+Before pushing or declaring the pull request ready, also audit the complete branch delta (not just the last staged edit). Refresh the target branch and regenerate the V8 test coverage used by CI; do not reuse stale coverage. Run both the existing covered health gate and the no-coverage audit that matches the hosted baseline.
 
 Set `TARGET_BRANCH` to the confirmed PR target branch name (for example, `export TARGET_BRANCH=main` only for a PR targeting `main`). Ensure `origin` is the target repository; the fetch uses `FETCH_HEAD` from the explicitly fetched branch, not a possibly stale tracking ref. No target defaults are assumed.
 
@@ -66,13 +66,19 @@ Set `TARGET_BRANCH` to the confirmed PR target branch name (for example, `export
   : "${TARGET_BRANCH:?Set TARGET_BRANCH to the PR's actual target branch}"
   git check-ref-format "refs/heads/$TARGET_BRANCH"
   git fetch --no-tags origin "refs/heads/$TARGET_BRANCH"
-  base="$(git merge-base HEAD FETCH_HEAD)"
-  test -n "$base"
+  base_sha="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+  head_sha="$(git rev-parse --verify 'HEAD^{commit}')"
+  merge_bases="$(git merge-base --all "$base_sha" "$head_sha")"
+  test "$(printf '%s\n' "$merge_bases" | wc -l | tr -d ' ')" = 1
   coverage_dir="$(mktemp -d)"
   NODE_V8_COVERAGE="$coverage_dir" npm test
-  ./node_modules/.bin/fallow audit --gate new-only --base "$base" --coverage "$coverage_dir" --format json
+  FALLOW_BASE_SHA="$base_sha" FALLOW_HEAD_SHA="$head_sha" \
+    FALLOW_REPORT_DIR="$(mktemp -d)" COVERAGE_DIR="$coverage_dir" \
+    node scripts/fallow-audit-gate.mjs
 )
 ```
+
+The wrapper checks the exact installed CLI version, the v4 JSON protocol and schema, the unique full merge base, report identity, diagnostics, complete analysis sections, verdict/exit agreement, and a bounded validated artifact. GitHub Actions retains both raw reports and their manifest for seven days.
 
 Run the full-branch audit after committing all intended changes. Stop if the target ref or merge base cannot be resolved, install or test fails, or the audit cannot complete.
 
