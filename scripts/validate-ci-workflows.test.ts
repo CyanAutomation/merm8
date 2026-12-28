@@ -219,6 +219,16 @@ test("CI installs both locked Fallow versions before its audit step", () => {
   );
 });
 
+test("the npm cache key includes the isolated Fallow v3 lockfile", () => {
+  const steps = readWorkflow(".github/workflows/ci.yml").jobs?.test?.steps ?? [];
+  const nodeSetup = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
+  assert.ok(nodeSetup, "workflow must configure npm caching");
+  assert.match(
+    String(nodeSetup.with?.["cache-dependency-path"]),
+    /fallow-v3-compat\/package-lock\.json/,
+  );
+});
+
 test("CI audits the exact PR refs with the test coverage capture", () => {
   const steps = readWorkflow(".github/workflows/ci.yml").jobs?.test?.steps ?? [];
   const auditStep = steps.find((step) => step.name === "Run strict Fallow audits");

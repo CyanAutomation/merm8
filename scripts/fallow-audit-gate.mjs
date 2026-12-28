@@ -15,7 +15,8 @@ import { fileURLToPath } from "node:url";
 export const EXPECTED_FALLOW_VERSION = "4.0.1";
 export const EXPECTED_LEGACY_FALLOW_VERSION = "3.59.1";
 export const MAX_REPORT_BYTES = 4 * 1024 * 1024;
-export const MAX_ARTIFACT_BYTES = 12 * 1024 * 1024;
+export const MAX_REPORTS_BYTES = 12 * 1024 * 1024;
+export const MAX_ARTIFACT_BYTES = 13 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
 const FULL_COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const AUDIT_SECTIONS = ["dead_code", "architecture", "duplication", "health"];
@@ -155,8 +156,8 @@ function validateAuditOutcomes(report, exitCode) {
     report,
     "parse-error",
     "pass",
-    "Fallow's enforced parse-error diagnostic is missing or failed",
-    "Fallow's enforced parse-error diagnostic is missing or failed",
+    "Fallow's enforced parse-error diagnostic is missing",
+    "Fallow's enforced parse-error diagnostic is not enforced or did not pass",
   );
   if (report.exit_code !== undefined && report.exit_code !== exitCode) {
     throw new Error("Fallow's reported exit code does not match the process exit code");
@@ -271,6 +272,13 @@ function validateLegacyAuditExit(report, exitCode) {
     "legacy Fallow audit gate diagnostic is missing",
     "legacy Fallow audit gate diagnostic disagrees with its verdict",
   );
+  validateEnforcedOutcome(
+    report,
+    "parse-error",
+    "pass",
+    "legacy Fallow's enforced parse-error diagnostic is missing",
+    "legacy Fallow's enforced parse-error diagnostic is not enforced or did not pass",
+  );
   const expectedExit = report.verdict === "fail" ? 1 : 0;
   if (exitCode !== expectedExit) throw new Error("legacy Fallow exit code disagrees with its verdict");
 }
@@ -354,6 +362,8 @@ function runFallow(binary, args, cwd, env, spawn = spawnSync) {
 
 function writeReportBundle(directory, reports, baseSha, headSha, mergeBase) {
   const reportBytes = reports.reduce((total, item) => total + Buffer.byteLength(item.stdout, "utf8"), 0);
+  const stderrBytes = reports.reduce((total, item) => total + Buffer.byteLength(item.stderr, "utf8"), 0);
+  if (reportBytes > MAX_REPORTS_BYTES) throw new Error("combined Fallow reports exceed the artifact size limit");
   if (reports.some((item) => Buffer.byteLength(item.stderr, "utf8") > MAX_STDERR_BYTES)) {
     throw new Error("Fallow stderr exceeds the diagnostic artifact size limit");
   }
@@ -376,7 +386,9 @@ function writeReportBundle(directory, reports, baseSha, headSha, mergeBase) {
       file: `${mode}.json`,
       bytes: Buffer.byteLength(stdout, "utf8"),
       sha256: createHash("sha256").update(stdout).digest("hex"),
-      stderr,
+      stderr_file: `${mode}.stderr.txt`,
+      stderr_bytes: Buffer.byteLength(stderr, "utf8"),
+      stderr_sha256: createHash("sha256").update(stderr).digest("hex"),
       exit_code: exitCode,
       verdict: report.verdict,
       changed_files_count: report.changed_files_count,
@@ -391,11 +403,12 @@ function writeReportBundle(directory, reports, baseSha, headSha, mergeBase) {
   if (Buffer.byteLength(manifestText, "utf8") > 64 * 1024) {
     throw new Error("Fallow report manifest exceeds the artifact size limit");
   }
-  if (reportBytes + Buffer.byteLength(manifestText, "utf8") > MAX_ARTIFACT_BYTES) {
-    throw new Error("combined Fallow reports and manifest exceed the artifact size limit");
+  if (reportBytes + stderrBytes + Buffer.byteLength(manifestText, "utf8") > MAX_ARTIFACT_BYTES) {
+    throw new Error("combined Fallow reports, diagnostics, and manifest exceed the artifact size limit");
   }
   for (const item of reports) {
     writeFileSync(path.join(directory, `${item.mode}.json`), item.stdout, { flag: "wx" });
+    writeFileSync(path.join(directory, `${item.mode}.stderr.txt`), item.stderr, { flag: "wx" });
   }
   writeFileSync(path.join(directory, "manifest.json"), manifestText, { flag: "wx" });
   return manifest;

@@ -58,7 +58,10 @@ function legacyReport(overrides = {}) {
     base_ref: baseSha,
     head_sha: headSha.slice(0, 12),
     summary: { dead_code_issues: 0, complexity_findings: 0, duplication_clone_groups: 0 },
-    gate_outcomes: { "audit-verdict": { status: "pass", enforced: true } },
+    gate_outcomes: {
+      "audit-verdict": { status: "pass", enforced: true },
+      "parse-error": { status: "pass", enforced: true },
+    },
     dead_code: {},
     duplication: {},
     complexity: { findings: [] },
@@ -254,6 +257,28 @@ test("validates the coexisting v3 health report and its gate exit", () => {
     expectedBase: baseSha,
     expectedHead: headSha,
   }));
+  assert.throws(() => validateLegacyAuditReport({
+    stdout: JSON.stringify(legacyReport({ gate_outcomes: { "audit-verdict": { status: "pass", enforced: true } } })),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /parse-error diagnostic is missing/);
+});
+
+test("distinguishes missing parse diagnostics from failed or unenforced diagnostics", () => {
+  const missing = report({ gate_outcomes: { "audit-verdict": { status: "pass", enforced: true } } });
+  const failed = report({
+    gate_outcomes: {
+      "audit-verdict": { status: "pass", enforced: true },
+      "parse-error": { status: "fail", enforced: false },
+    },
+  });
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(missing), exitCode: 0, expectedBase: baseSha, expectedHead: headSha,
+  }), /parse-error diagnostic is missing/);
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(failed), exitCode: 0, expectedBase: baseSha, expectedHead: headSha,
+  }), /parse-error diagnostic is not enforced or did not pass/);
 });
 
 test("keeps captured v3 and v4 health gates side by side until coverage parity exists", () => {
@@ -310,10 +335,13 @@ test("runs both audits and writes a bounded raw report bundle", () => {
       verdict: "fail",
       base_ref: currentHead,
       head_sha: currentHead.slice(0, 12),
-      gate_outcomes: { "audit-verdict": { status: "fail", enforced: true } },
-    })), stderr: "legacy diagnostic sample\n", status: 1 },
-    { stdout: makeRawReport("fail"), stderr: "covered diagnostic sample\n", status: 1 },
-    { stdout: makeRawReport("pass"), stderr: "", status: 0 },
+      gate_outcomes: {
+        "audit-verdict": { status: "fail", enforced: true },
+        "parse-error": { status: "pass", enforced: true },
+      },
+    })), stderr: "x".repeat(60 * 1024), status: 1 },
+    { stdout: makeRawReport("fail"), stderr: "y".repeat(60 * 1024), status: 1 },
+    { stdout: makeRawReport("pass"), stderr: "z".repeat(60 * 1024), status: 0 },
   ];
   const auditArgs = [];
   const auditEnvs = [];
@@ -360,7 +388,12 @@ test("runs both audits and writes a bounded raw report bundle", () => {
     assert.equal(manifest.reports.length, 3);
     assert.equal(manifest.reports[0].tool_version, "3.59.1");
     assert.equal(manifest.reports[0].verdict, "fail");
-    assert.equal(manifest.reports[0].stderr, "legacy diagnostic sample\n");
+    assert.equal(manifest.reports[0].stderr_file, "legacy-covered.stderr.txt");
+    assert.equal(manifest.reports[0].stderr_bytes, 60 * 1024);
+    assert.equal(
+      readFileSync(path.join(reportDir, manifest.reports[0].stderr_file), "utf8"),
+      "x".repeat(60 * 1024),
+    );
     assert.equal(JSON.parse(readFileSync(path.join(reportDir, "legacy-covered.json"), "utf8")).version, "3.59.1");
     assert.equal(JSON.parse(readFileSync(path.join(reportDir, "covered.json"), "utf8")).verdict, "fail");
     assert.equal(JSON.parse(readFileSync(path.join(reportDir, "hosted-no-coverage.json"), "utf8")).verdict, "pass");
