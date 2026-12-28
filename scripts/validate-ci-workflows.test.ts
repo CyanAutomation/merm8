@@ -73,9 +73,11 @@ type NpmLock = {
     string,
     {
       version?: string;
+      resolved?: string;
       integrity?: string;
       engines?: { node?: string };
       devDependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
     }
   >;
 };
@@ -86,6 +88,13 @@ type ZizmorConfig = {
 
 function readWorkflow(filePath: string): Workflow {
   return parseYaml(readRepositoryFile(filePath)) as Workflow;
+}
+
+function assertLockedPlatformBinary(lockfile: NpmLock, name: string, version: string): void {
+  const entry = lockfile.packages?.[`node_modules/${name}`];
+  assert.equal(entry?.version, version, `${name} lock entry must be exact`);
+  assert.match(entry?.resolved ?? "", new RegExp(`/${name.split("/")[1]}/-/.*-${version}\\.tgz$`));
+  assert.match(entry?.integrity ?? "", /^sha512-/);
 }
 
 function assertWorkflowUsesNodeVersion(filePath: string, version: string): void {
@@ -176,6 +185,17 @@ test("CI fetches full history for TypeScript audits", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const checkout = workflow.jobs?.test?.steps?.find((step) => step.uses?.startsWith("actions/checkout@"));
   assert.equal(checkout?.with?.["fetch-depth"], 0);
+  assert.equal(
+    checkout?.with?.ref,
+    "${{ github.event.pull_request.head.sha || github.sha }}",
+  );
+});
+
+test("Fallow guidance audits the explicitly fetched PR target ref", () => {
+  const guidance = readRepositoryFile("AGENTS.md");
+  assert.match(guidance, /git fetch --no-tags origin "refs\/heads\/\$TARGET_BRANCH"/);
+  assert.match(guidance, /git merge-base --all "\$base_sha" "\$head_sha"/);
+  assert.doesNotMatch(guidance, /git merge-base HEAD origin\/main/);
 });
 
 test("CI captures V8 coverage while running Worker tests", () => {
@@ -184,28 +204,108 @@ test("CI captures V8 coverage while running Worker tests", () => {
   assert.equal(testStep?.env?.NODE_V8_COVERAGE, "${{ runner.temp }}/merm8-v8coverage");
 });
 
-test("CI runs lockfile-installed Fallow after npm ci for pull requests", () => {
+test("CI installs both locked Fallow versions before its audit step", () => {
   const steps = readWorkflow(".github/workflows/ci.yml").jobs?.test?.steps ?? [];
   const installStep = steps.find((step) => step.name === "Install Node dependencies");
-  const auditStep = steps.find((step) => step.name === "Audit changed TypeScript code");
+  const auditStep = steps.find((step) => step.name === "Run strict Fallow audits");
 
   assert.ok(installStep, "workflow must install locked Node dependencies");
-  assert.ok(auditStep, "workflow must audit changed TypeScript code");
+  assert.ok(auditStep, "workflow must run the strict Fallow audit wrapper");
   assert.match(installStep?.run ?? "", /npm ci/);
-  assert.equal(auditStep?.if, "github.event_name == 'pull_request'");
-  assert.equal(auditStep?.run, "./node_modules/.bin/fallow audit --coverage \"$COVERAGE_DIR\"");
+  assert.match(installStep?.run ?? "", /npm --prefix fallow-v3-compat ci/);
   assert.ok(
     steps.indexOf(installStep) < steps.indexOf(auditStep),
     "Fallow must run after the locked Node dependencies are installed",
   );
-  assert.equal(auditStep?.env?.COVERAGE_DIR, "${{ runner.temp }}/merm8-v8coverage");
+});
 
+test("CI audits the exact PR refs with the test coverage capture", () => {
+  const steps = readWorkflow(".github/workflows/ci.yml").jobs?.test?.steps ?? [];
+  const auditStep = steps.find((step) => step.name === "Run strict Fallow audits");
+  assert.ok(auditStep, "workflow must run the strict Fallow audit wrapper");
+  const auditEnv = auditStep.env ?? {};
+  assert.equal(auditStep.if, "github.event_name == 'pull_request'");
+  assert.equal(auditStep.run, "node scripts/fallow-audit-gate.mjs");
+  assert.equal(auditEnv.COVERAGE_DIR, "${{ runner.temp }}/merm8-v8coverage");
+  assert.equal(auditEnv.FALLOW_BASE_SHA, "${{ github.event.pull_request.base.sha }}");
+  assert.equal(auditEnv.FALLOW_HEAD_SHA, "${{ github.event.pull_request.head.sha }}");
+  assert.equal(auditEnv.FALLOW_REPORT_DIR, "${{ runner.temp }}/fallow-reports");
+});
+
+test("CI retains raw Fallow reports for seven days and fails if they are absent", () => {
+  const steps = readWorkflow(".github/workflows/ci.yml").jobs?.test?.steps ?? [];
+  const auditIndex = steps.findIndex((step) => step.name === "Run strict Fallow audits");
+  const artifactIndex = steps.findIndex((step) => step.name === "Upload validated Fallow reports");
+  assert.ok(auditIndex >= 0, "workflow must run the strict Fallow audit wrapper");
+  assert.ok(artifactIndex >= 0, "workflow must retain validated raw audit reports");
+  const artifactStep = steps[artifactIndex]!;
+  const artifactInputs = artifactStep.with ?? {};
+  assert.equal(artifactStep.if, "always() && github.event_name == 'pull_request'");
+  assert.equal(artifactInputs.path, "${{ runner.temp }}/fallow-reports");
+  assert.equal(artifactInputs["retention-days"], 7);
+  assert.equal(artifactInputs["if-no-files-found"], "error");
+  assert.ok(auditIndex < artifactIndex, "validated reports upload after the audits");
+});
+
+test("Fallow 4.0.1 is an exact root dependency with an integrity hash", () => {
   const manifest = JSON.parse(readRepositoryFile("package.json")) as PackageManifest;
   const lockfile = JSON.parse(readRepositoryFile("package-lock.json")) as NpmLock;
   const fallowVersion = manifest.devDependencies?.fallow;
-  assert.match(fallowVersion ?? "", /^\d+\.\d+\.\d+$/);
+  assert.equal(fallowVersion, "4.0.1");
   assert.equal(lockfile.packages?.["node_modules/fallow"]?.version, fallowVersion);
   assert.match(lockfile.packages?.["node_modules/fallow"]?.integrity ?? "", /^sha512-/);
+});
+
+test("every Fallow 4.0.1 platform binary has an exact lock and integrity hash", () => {
+  const lockfile = JSON.parse(readRepositoryFile("package-lock.json")) as NpmLock;
+  const fallowVersion = "4.0.1";
+  const optionalPackages = lockfile.packages?.["node_modules/fallow"]?.optionalDependencies ?? {};
+  const expectedPackages = [
+    "@fallow-cli/darwin-arm64",
+    "@fallow-cli/darwin-x64",
+    "@fallow-cli/linux-arm64-gnu",
+    "@fallow-cli/linux-arm64-musl",
+    "@fallow-cli/linux-x64-gnu",
+    "@fallow-cli/linux-x64-musl",
+    "@fallow-cli/win32-arm64-msvc",
+    "@fallow-cli/win32-x64-msvc",
+  ];
+  assert.deepEqual(Object.keys(optionalPackages).sort(), expectedPackages);
+  for (const name of expectedPackages) assertLockedPlatformBinary(lockfile, name, fallowVersion);
+});
+
+test("the existing Fallow v3.59.1 health gate stays an isolated exact dependency", () => {
+  const manifest = JSON.parse(readRepositoryFile("fallow-v3-compat/package.json")) as PackageManifest;
+  const lockfile = JSON.parse(readRepositoryFile("fallow-v3-compat/package-lock.json")) as NpmLock;
+  assert.equal(manifest.devDependencies?.fallow, "3.59.1");
+  assert.equal(lockfile.packages?.["node_modules/fallow"]?.version, "3.59.1");
+  assert.match(lockfile.packages?.["node_modules/fallow"]?.integrity ?? "", /^sha512-/);
+});
+
+test("all Fallow v3.59.1 platform binaries remain exactly locked", () => {
+  const lockfile = JSON.parse(readRepositoryFile("fallow-v3-compat/package-lock.json")) as NpmLock;
+  const platformPackages = lockfile.packages?.["node_modules/fallow"]?.optionalDependencies ?? {};
+  assert.equal(Object.keys(platformPackages).length, 8);
+  for (const name of Object.keys(platformPackages)) assertLockedPlatformBinary(lockfile, name, "3.59.1");
+});
+
+test("Fallow v4 config keeps new-only severity and health exclusions unchanged", () => {
+  const fallowVersion = (JSON.parse(readRepositoryFile("package.json")) as PackageManifest)
+    .devDependencies?.fallow;
+  const config = JSON.parse(readRepositoryFile(".fallowrc.json")) as {
+    minimumVersion?: string;
+    audit?: { gate?: string; gateTestFiles?: boolean };
+    health?: { ignore?: string[] };
+    rules?: Record<string, string>;
+  };
+  assert.equal(config.minimumVersion, fallowVersion);
+  assert.equal(config.audit?.gate, "new-only");
+  assert.equal(config.audit?.gateTestFiles, true);
+  assert.deepEqual(config.health?.ignore, ["cmd/server/testdata/fixtures/parser/**"]);
+  assert.equal(config.rules?.["high-cognitive-complexity"], "error");
+  assert.equal(config.rules?.["high-crap-score"], "error");
+  assert.equal(config.rules?.["high-cyclomatic-complexity"], "error");
+  assert.equal(config.rules?.["policy-violation"], "off");
 });
 
 test("README external link workflow installs dependencies before checking links", () => {
