@@ -11,6 +11,11 @@ Key areas:
 - Rules engine: `internal/engine`, `internal/rules`
 - Docs: `docs/`, `API_GUIDE.md`, `IMPLEMENTATION_GUIDE.md`
 
+## Programmatic capability parity
+
+- For each meaningful user-visible data read or domain action, provide a documented, typed, tested programmatic equivalent where appropriate. Share domain logic, validation, and authorization across callers. Do not weaken authorization, expose privileged operations outside existing authorization/trust boundaries, or add endpoints for presentation-only behavior. New features should demonstrate parity or document a concise rationale.
+- This repository provides HTTP/Worker REST, CLI, and MCP; keep their contracts and tests aligned with shared analysis and rule behavior.
+
 ## Build/test commands
 
 Use the canonical project commands from the `Makefile` and README:
