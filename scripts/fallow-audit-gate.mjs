@@ -102,7 +102,7 @@ function parseAuditJson(stdout, maxBytes) {
   return report;
 }
 
-function validateAuditIdentity(report, expectedBase, expectedHead, expectedVersion) {
+function validateAuditIdentity(report, expectedBase, expectedHead, expectedVersion, cwd, spawn) {
   if (report.error === true) throw new Error(`Fallow reported an error: ${report.message ?? "unknown error"}`);
   if (report.kind !== "audit" || report.command !== "audit") {
     throw new Error("Fallow report does not describe an audit command");
@@ -112,27 +112,136 @@ function validateAuditIdentity(report, expectedBase, expectedHead, expectedVersi
   }
   if (report.version !== expectedVersion) throw new Error("Fallow report version does not match the installed CLI");
   if (report.base_ref !== expectedBase) throw new Error("Fallow report base does not match the validated merge base");
-  validateReportHead(report, expectedHead, "Fallow report");
+  validateReportHead(report, expectedHead, "Fallow report", cwd, spawn);
 }
 
-function validateReportHead(report, expectedHead, label) {
+function validateReportHead(report, expectedHead, label, cwd, spawn) {
   if (
     typeof report.head_sha !== "string" ||
     report.head_sha.length < 7 ||
     !/^[a-f0-9]+$/.test(report.head_sha) ||
+    report.head_sha.length > expectedHead.length ||
     !expectedHead.startsWith(report.head_sha)
   ) {
     throw new Error(`${label} head does not match the exact checked-out commit`);
   }
+  const resolvedHead = gitOutput(
+    ["rev-parse", "--verify", "--end-of-options", `${report.head_sha}^{commit}`],
+    cwd,
+    spawn,
+  );
+  if (resolvedHead !== expectedHead) {
+    throw new Error(`${label} head does not resolve uniquely to the exact checked-out commit`);
+  }
+}
+
+function validateCount(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`Fallow report is missing a valid ${name} count`);
+  }
+}
+
+function validateOptionalBoolean(record, field, name) {
+  if (Object.hasOwn(record, field) && typeof record[field] !== "boolean") {
+    throw new Error(`Fallow report has a malformed optional ${name} field`);
+  }
+}
+
+function validateOptionalCount(record, field, name, { nullable = false } = {}) {
+  if (!Object.hasOwn(record, field)) return;
+  if (nullable && record[field] === null) return;
+  validateCount(record[field], `optional ${name}`);
+}
+
+function validateByRuleCounts(byRule) {
+  if (!isRecord(byRule)) throw new Error("Fallow report is missing its rule count summary");
+  for (const [rule, count] of Object.entries(byRule)) validateCount(count, `rule ${rule}`);
+}
+
+function validateOptionalSummaryFields(summary) {
+  validateOptionalBoolean(summary, "dead_code_skipped", "dead-code skipped");
+  validateOptionalBoolean(summary, "complexity_skipped", "complexity skipped");
+  validateOptionalBoolean(summary, "duplication_skipped", "duplication skipped");
+  validateOptionalCount(summary, "max_cyclomatic", "maximum cyclomatic complexity", { nullable: true });
+}
+
+const COMMON_ATTRIBUTION_COUNT_FIELDS = [
+  "dead_code_introduced",
+  "dead_code_inherited",
+  "complexity_introduced",
+  "complexity_inherited",
+  "duplication_introduced",
+  "duplication_inherited",
+  "styling_introduced",
+  "styling_inherited",
+  "duplication_demoted",
+  "diff_risk_introduced",
+];
+const V4_ATTRIBUTION_COUNT_FIELDS = [
+  "invalid_suppression_marker_introduced",
+  "invalid_suppression_marker_inherited",
+  "invalid_threshold_override_introduced",
+  "invalid_threshold_override_inherited",
+];
+const SUPPORTED_ATTRIBUTION_GATES = new Set(["new-only", "all"]);
+const SUPPORTED_WORSENED_MODES = new Set(["warn", "error", "off"]);
+
+function validateAttributionGate(attribution) {
+  if (!SUPPORTED_ATTRIBUTION_GATES.has(attribution.gate)) {
+    throw new Error("Fallow report has an unsupported attribution gate");
+  }
+  if (attribution.gate !== "new-only") throw new Error("Fallow attribution does not match the new-only audit gate");
+}
+
+function validateAttributionCounts(attribution, legacy) {
+  const requiredFields = legacy
+    ? COMMON_ATTRIBUTION_COUNT_FIELDS
+    : [...COMMON_ATTRIBUTION_COUNT_FIELDS, ...V4_ATTRIBUTION_COUNT_FIELDS];
+  for (const field of requiredFields) validateCount(attribution[field], `attribution ${field}`);
+}
+
+function validateOptionalAttributionFields(attribution) {
+  validateOptionalCount(attribution, "complexity_worsened", "attribution complexity worsened");
+  if (Object.hasOwn(attribution, "worsened") && !SUPPORTED_WORSENED_MODES.has(attribution.worsened)) {
+    throw new Error("Fallow report has a malformed optional attribution worsened field");
+  }
+  if (
+    Object.hasOwn(attribution, "worsened_diagnostic") &&
+    attribution.worsened_diagnostic !== null &&
+    typeof attribution.worsened_diagnostic !== "string"
+  ) {
+    throw new Error("Fallow report has a malformed optional attribution diagnostic field");
+  }
+}
+
+function validateAttribution(report, legacy = false) {
+  const attribution = report.attribution;
+  if (!isRecord(attribution)) throw new Error("Fallow report is missing its attribution summary");
+  validateAttributionGate(attribution);
+  validateAttributionCounts(attribution, legacy);
+  validateOptionalAttributionFields(attribution);
+  return attribution;
 }
 
 function validateAuditCounts(report) {
   if (!Number.isSafeInteger(report.changed_files_count) || report.changed_files_count < 0) {
     throw new Error("Fallow report is missing a valid changed file count");
   }
-  if (!isRecord(report.summary) || !isRecord(report.summary.by_rule)) {
+  if (!isRecord(report.summary)) {
     throw new Error("Fallow report is missing its rule count summary");
   }
+  validateCount(report.summary.dead_code_findings, "dead-code findings");
+  if (typeof report.summary.dead_code_has_errors !== "boolean") {
+    throw new Error("Fallow report is missing its dead-code error summary");
+  }
+  validateCount(report.summary.complexity_findings, "complexity findings");
+  validateCount(report.summary.duplication_clone_groups, "duplication clone groups");
+  validateCount(report.summary.invalid_suppression_marker_findings, "invalid suppression marker findings");
+  validateCount(report.summary.invalid_threshold_override_findings, "invalid threshold override findings");
+  validateCount(report.summary.total_findings, "total findings");
+  validateByRuleCounts(report.summary.by_rule);
+  validateOptionalSummaryFields(report.summary);
+  validateAttribution(report);
   if (!["pass", "warn", "fail"].includes(report.verdict)) {
     throw new Error("Fallow report is missing a supported verdict");
   }
@@ -170,9 +279,25 @@ function validateAuditOutcomes(report, exitCode) {
 
 function isErrorDiagnostic(diagnostic) {
   if (!isRecord(diagnostic)) throw new Error("Fallow returned a malformed workspace diagnostic");
+  validateWorkspaceDiagnosticShape(diagnostic);
   const code = diagnostic.code ?? diagnostic.kind ?? diagnostic.name;
   const severity = String(diagnostic.severity ?? diagnostic.level ?? "").toLowerCase();
-  return code === "source-parse-degraded" || severity === "error";
+  return hasDegradingMarker(diagnostic, code) || severity === "error";
+}
+
+function validateWorkspaceDiagnosticShape(diagnostic) {
+  if (typeof diagnostic.kind !== "string" || typeof diagnostic.path !== "string" || typeof diagnostic.message !== "string") {
+    throw new Error("Fallow returned a malformed workspace diagnostic");
+  }
+  if (Object.hasOwn(diagnostic, "degrades_analysis") && typeof diagnostic.degrades_analysis !== "boolean") {
+    throw new Error("Fallow returned a malformed workspace diagnostic");
+  }
+}
+
+function hasDegradingMarker(diagnostic, code) {
+  return diagnostic.degrades_analysis === true ||
+    code === "source-parse-degraded" ||
+    code === "source-nesting-too-deep";
 }
 
 function validateWorkspaceDiagnostics(report) {
@@ -219,11 +344,13 @@ export function validateAuditReport({
   expectedHead,
   expectedVersion = EXPECTED_FALLOW_VERSION,
   maxBytes = MAX_REPORT_BYTES,
+  cwd = process.cwd(),
+  spawn = spawnSync,
 }) {
   requireFullSha(expectedBase, "expected audit base");
   requireFullSha(expectedHead, "expected audit head");
   const report = parseAuditJson(stdout, maxBytes);
-  validateAuditIdentity(report, expectedBase, expectedHead, expectedVersion);
+  validateAuditIdentity(report, expectedBase, expectedHead, expectedVersion, cwd, spawn);
   validateAuditCounts(report);
   validateAuditOutcomes(report, exitCode);
   validateAuditDiagnostics(report);
@@ -244,7 +371,7 @@ export function createLegacyFallowConfig(config) {
   return legacyConfig;
 }
 
-function validateLegacyAuditIdentity(report, expectedBase, expectedHead) {
+function validateLegacyAuditIdentity(report, expectedBase, expectedHead, cwd, spawn) {
   if (report.kind !== "audit" || report.command !== "audit") {
     throw new Error("legacy Fallow report does not describe an audit command");
   }
@@ -252,7 +379,7 @@ function validateLegacyAuditIdentity(report, expectedBase, expectedHead) {
     throw new Error("legacy Fallow report version or schema is unsupported");
   }
   if (report.base_ref !== expectedBase) throw new Error("legacy Fallow report base does not match the validated merge base");
-  validateReportHead(report, expectedHead, "legacy Fallow report");
+  validateReportHead(report, expectedHead, "legacy Fallow report", cwd, spawn);
 }
 
 function validateLegacyAuditCounts(report) {
@@ -262,6 +389,14 @@ function validateLegacyAuditCounts(report) {
   if (!isRecord(report.summary) || !["pass", "warn", "fail"].includes(report.verdict)) {
     throw new Error("legacy Fallow report is missing its summary or verdict");
   }
+  validateCount(report.summary.dead_code_issues, "legacy dead-code issues");
+  if (typeof report.summary.dead_code_has_errors !== "boolean") {
+    throw new Error("legacy Fallow report is missing its dead-code error summary");
+  }
+  validateCount(report.summary.complexity_findings, "legacy complexity findings");
+  validateCount(report.summary.duplication_clone_groups, "legacy duplication clone groups");
+  validateOptionalSummaryFields(report.summary);
+  validateAttribution(report, true);
 }
 
 function validateLegacyAuditExit(report, exitCode) {
@@ -293,13 +428,14 @@ function validateLegacyAuditSections(report) {
   }
 }
 
-export function validateLegacyAuditReport({ stdout, exitCode, expectedBase, expectedHead }) {
+export function validateLegacyAuditReport({ stdout, exitCode, expectedBase, expectedHead, cwd = process.cwd(), spawn = spawnSync }) {
   requireFullSha(expectedBase, "expected legacy audit base");
   requireFullSha(expectedHead, "expected legacy audit head");
   const report = parseAuditJson(stdout, MAX_REPORT_BYTES);
-  validateLegacyAuditIdentity(report, expectedBase, expectedHead);
+  validateLegacyAuditIdentity(report, expectedBase, expectedHead, cwd, spawn);
   validateLegacyAuditCounts(report);
   validateLegacyAuditExit(report, exitCode);
+  validateAuditDiagnostics(report);
   validateLegacyAuditSections(report);
   return report;
 }
@@ -393,10 +529,11 @@ function writeReportBundle(directory, reports, baseSha, headSha, mergeBase) {
       verdict: report.verdict,
       changed_files_count: report.changed_files_count,
       counts_by_rule: report.summary.by_rule ?? {
-        dead_code_issues: report.summary.dead_code_issues ?? 0,
-        complexity_findings: report.summary.complexity_findings ?? 0,
-        duplication_clone_groups: report.summary.duplication_clone_groups ?? 0,
+        dead_code_issues: report.summary.dead_code_issues,
+        complexity_findings: report.summary.complexity_findings,
+        duplication_clone_groups: report.summary.duplication_clone_groups,
       },
+      attribution: report.attribution,
     })),
   };
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
@@ -419,10 +556,11 @@ function summarize(report) {
     verdict: report.verdict,
     changed_files_count: report.changed_files_count,
     counts_by_rule: report.summary.by_rule ?? {
-      dead_code_issues: report.summary.dead_code_issues ?? 0,
-      complexity_findings: report.summary.complexity_findings ?? 0,
-      duplication_clone_groups: report.summary.duplication_clone_groups ?? 0,
+      dead_code_issues: report.summary.dead_code_issues,
+      complexity_findings: report.summary.complexity_findings,
+      duplication_clone_groups: report.summary.duplication_clone_groups,
     },
+    attribution: report.attribution,
   };
 }
 
@@ -476,8 +614,8 @@ function runAuditMode({ mode, root, env, spawn, binaries, mergeBase, headSha }) 
     if (configDir) rmSync(configDir, { recursive: true, force: true });
   }
   const report = legacy
-    ? validateLegacyAuditReport({ stdout: result.stdout, exitCode: result.exitCode, expectedBase: mergeBase, expectedHead: headSha })
-    : validateAuditReport({ stdout: result.stdout, exitCode: result.exitCode, expectedBase: mergeBase, expectedHead: headSha });
+    ? validateLegacyAuditReport({ stdout: result.stdout, exitCode: result.exitCode, expectedBase: mergeBase, expectedHead: headSha, cwd: root, spawn })
+    : validateAuditReport({ stdout: result.stdout, exitCode: result.exitCode, expectedBase: mergeBase, expectedHead: headSha, cwd: root, spawn });
   return { mode, ...result, report };
 }
 

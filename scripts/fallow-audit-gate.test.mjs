@@ -21,7 +21,45 @@ import {
 } from "./fallow-audit-gate.mjs";
 
 const baseSha = "a".repeat(40);
-const headSha = "b".repeat(40);
+const headSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+function v4Attribution(overrides = {}) {
+  return {
+    gate: "new-only",
+    dead_code_introduced: 0,
+    dead_code_inherited: 0,
+    complexity_introduced: 0,
+    complexity_inherited: 0,
+    duplication_introduced: 0,
+    duplication_inherited: 0,
+    invalid_suppression_marker_introduced: 0,
+    invalid_suppression_marker_inherited: 0,
+    invalid_threshold_override_introduced: 0,
+    invalid_threshold_override_inherited: 0,
+    styling_introduced: 0,
+    styling_inherited: 0,
+    duplication_demoted: 0,
+    diff_risk_introduced: 0,
+    ...overrides,
+  };
+}
+
+function v3Attribution(overrides = {}) {
+  return {
+    gate: "new-only",
+    dead_code_introduced: 0,
+    dead_code_inherited: 0,
+    complexity_introduced: 0,
+    complexity_inherited: 0,
+    duplication_introduced: 0,
+    duplication_inherited: 0,
+    styling_introduced: 0,
+    styling_inherited: 0,
+    duplication_demoted: 0,
+    diff_risk_introduced: 0,
+    ...overrides,
+  };
+}
 
 function report(overrides = {}) {
   return {
@@ -34,7 +72,17 @@ function report(overrides = {}) {
     changed_files_count: 1,
     base_ref: baseSha,
     head_sha: headSha.slice(0, 12),
-    summary: { by_rule: {}, dead_code_findings: 0, complexity_findings: 0 },
+    summary: {
+      dead_code_findings: 0,
+      dead_code_has_errors: false,
+      complexity_findings: 0,
+      duplication_clone_groups: 0,
+      invalid_suppression_marker_findings: 0,
+      invalid_threshold_override_findings: 0,
+      total_findings: 0,
+      by_rule: {},
+    },
+    attribution: v4Attribution(),
     gate_outcomes: {
       "audit-verdict": { status: "pass", enforced: true },
       "parse-error": { status: "pass", enforced: true },
@@ -57,7 +105,13 @@ function legacyReport(overrides = {}) {
     changed_files_count: 1,
     base_ref: baseSha,
     head_sha: headSha.slice(0, 12),
-    summary: { dead_code_issues: 0, complexity_findings: 0, duplication_clone_groups: 0 },
+    summary: {
+      dead_code_issues: 0,
+      dead_code_has_errors: false,
+      complexity_findings: 0,
+      duplication_clone_groups: 0,
+    },
+    attribution: v3Attribution(),
     gate_outcomes: {
       "audit-verdict": { status: "pass", enforced: true },
       "parse-error": { status: "pass", enforced: true },
@@ -179,13 +233,166 @@ test("rejects malformed, missing, or mismatched report diagnostics", () => {
     JSON.stringify(report({ head_sha: "c".repeat(12) })),
     JSON.stringify(report({ gate_outcomes: undefined })),
     JSON.stringify(report({ workspace_diagnostics: "invalid" })),
-    JSON.stringify(report({ workspace_diagnostics: [{ code: "source-parse-degraded" }] })),
+    JSON.stringify(report({ workspace_diagnostics: [{
+      kind: "source-parse-degraded", path: "src/degraded.ts", message: "degraded",
+    }] })),
   ];
   for (const stdout of invalidReports) {
     assert.throws(() => validateAuditReport({
       stdout, exitCode: 0, expectedBase: baseSha, expectedHead: headSha,
     }));
   }
+});
+
+test("rejects every degrading diagnostic regardless of severity, including legacy nesting diagnostics", () => {
+  const v4Degraded = report({
+    workspace_diagnostics: [{
+      kind: "malformed-tsconfig",
+      path: "tsconfig.json",
+      message: "diagnostic with incomplete analysis",
+      degrades_analysis: true,
+      severity: "warning",
+    }],
+  });
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(v4Degraded),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /parse or workspace error diagnostic/);
+
+  const v3Degraded = legacyReport({
+    workspace_diagnostics: [{
+      kind: "source-nesting-too-deep",
+      path: "src/deep.ts",
+      message: "source nesting exceeded its limit",
+    }],
+  });
+  assert.throws(() => validateLegacyAuditReport({
+    stdout: JSON.stringify(v3Degraded),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /parse or workspace error diagnostic/);
+
+  const malformedFlag = report({
+    workspace_diagnostics: [{
+      kind: "boundaries-not-configured",
+      path: ".",
+      message: "boundaries not configured",
+      degrades_analysis: "true",
+    }],
+  });
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(malformedFlag),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /malformed workspace diagnostic/);
+});
+
+test("resolves abbreviated report heads uniquely to the exact expected commit", () => {
+  const ambiguousSpawn = (command, args) => {
+    if (command === "git" && args[0] === "rev-parse") {
+      return { status: 128, stdout: "", stderr: "fatal: short object ID is ambiguous" };
+    }
+    throw new Error(`unexpected command ${command} ${args.join(" ")}`);
+  };
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(report()),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+    cwd: process.cwd(),
+    spawn: ambiguousSpawn,
+  }), /ambiguous|resolve/i);
+
+  const mismatchedSpawn = (command, args) => {
+    assert.equal(command, "git");
+    assert.deepEqual(args.slice(0, 3), ["rev-parse", "--verify", "--end-of-options"]);
+    return { status: 0, stdout: `${"c".repeat(40)}\n`, stderr: "" };
+  };
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(report()),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+    cwd: process.cwd(),
+    spawn: mismatchedSpawn,
+  }), /exact checked-out commit/);
+});
+
+test("requires locked-schema attribution counts and validates optional attribution fields", () => {
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(report({ attribution: undefined })),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /attribution/);
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(report({ attribution: v4Attribution({ complexity_introduced: -1 }) })),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /attribution.*count/);
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(report({ attribution: v4Attribution({ complexity_worsened: "2" }) })),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /optional attribution complexity worsened count/);
+  for (const field of [
+    "dead_code_introduced", "dead_code_inherited", "complexity_introduced", "complexity_inherited",
+    "duplication_introduced", "duplication_inherited", "invalid_suppression_marker_introduced",
+    "invalid_suppression_marker_inherited", "invalid_threshold_override_introduced",
+    "invalid_threshold_override_inherited", "styling_introduced", "styling_inherited",
+    "duplication_demoted", "diff_risk_introduced",
+  ]) {
+    const attribution = v4Attribution();
+    delete attribution[field];
+    assert.throws(() => validateAuditReport({
+      stdout: JSON.stringify(report({ attribution })),
+      exitCode: 0,
+      expectedBase: baseSha,
+      expectedHead: headSha,
+    }), /attribution.*count/);
+  }
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(report({ summary: { ...report().summary, by_rule: { debt: "0" } } })),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /rule debt count/);
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(report({ summary: { ...report().summary, complexity_skipped: "false" } })),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /optional complexity skipped/);
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(report({ attribution: v4Attribution({ worsened: "warning" }) })),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /optional attribution worsened field/);
+  assert.throws(() => validateAuditReport({
+    stdout: JSON.stringify(report({ attribution: v4Attribution({ worsened_diagnostic: 1 }) })),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /optional attribution diagnostic field/);
+  assert.throws(() => validateLegacyAuditReport({
+    stdout: JSON.stringify(legacyReport({ attribution: v3Attribution({ dead_code_inherited: null }) })),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /attribution.*count/);
+  assert.throws(() => validateLegacyAuditReport({
+    stdout: JSON.stringify(legacyReport({ summary: { ...legacyReport().summary, dead_code_issues: undefined } })),
+    exitCode: 0,
+    expectedBase: baseSha,
+    expectedHead: headSha,
+  }), /legacy dead-code issues count/);
 });
 
 test("rejects partial analysis sections but accepts Fallow's documented empty-diff report", () => {
@@ -321,10 +528,11 @@ test("runs both audits and writes a bounded raw report bundle", () => {
   mkdirSync(coverageDir);
   writeFileSync(path.join(coverageDir, "coverage.json"), JSON.stringify({ result: [] }));
 
-  const makeRawReport = (verdict) => JSON.stringify(report({
+  const makeRawReport = (verdict, attribution) => JSON.stringify(report({
     verdict,
     base_ref: currentHead,
     head_sha: currentHead.slice(0, 12),
+    attribution: v4Attribution(attribution),
     gate_outcomes: {
       "audit-verdict": { status: verdict, enforced: true },
       "parse-error": { status: "pass", enforced: true },
@@ -335,16 +543,18 @@ test("runs both audits and writes a bounded raw report bundle", () => {
       verdict: "fail",
       base_ref: currentHead,
       head_sha: currentHead.slice(0, 12),
+      attribution: v3Attribution({ dead_code_introduced: 2, complexity_worsened: 3 }),
       gate_outcomes: {
         "audit-verdict": { status: "fail", enforced: true },
         "parse-error": { status: "pass", enforced: true },
       },
     })), stderr: "x".repeat(60 * 1024), status: 1 },
-    { stdout: makeRawReport("fail"), stderr: "y".repeat(60 * 1024), status: 1 },
-    { stdout: makeRawReport("pass"), stderr: "z".repeat(60 * 1024), status: 0 },
+    { stdout: makeRawReport("fail", { complexity_introduced: 1, complexity_worsened: 4 }), stderr: "y".repeat(60 * 1024), status: 1 },
+    { stdout: makeRawReport("pass", { dead_code_inherited: 6 }), stderr: "z".repeat(60 * 1024), status: 0 },
   ];
   const auditArgs = [];
   const auditEnvs = [];
+  const logLines = [];
   const spawn = (command, args, options) => {
     if (command === "git") {
       const stdout = execFileSync("git", args, { cwd: options.cwd, encoding: "utf8" });
@@ -374,7 +584,7 @@ test("runs both audits and writes a bounded raw report bundle", () => {
       FALLOW_REPORT_DIR: reportDir,
       COVERAGE_DIR: coverageDir,
       NODE_V8_COVERAGE: coverageDir,
-    }, { cwd: process.cwd(), spawn, log: () => {} });
+    }, { cwd: process.cwd(), spawn, log: (line) => logLines.push(line) });
     assert.equal(exitCode, 1);
     assert.equal(auditArgs.length, 3);
     assert.ok(auditArgs[0].includes("--config"));
@@ -390,6 +600,13 @@ test("runs both audits and writes a bounded raw report bundle", () => {
     assert.equal(manifest.reports[0].verdict, "fail");
     assert.equal(manifest.reports[0].stderr_file, "legacy-covered.stderr.txt");
     assert.equal(manifest.reports[0].stderr_bytes, 60 * 1024);
+    assert.equal(manifest.reports[0].attribution.dead_code_introduced, 2);
+    assert.equal(manifest.reports[0].attribution.complexity_worsened, 3);
+    assert.equal(manifest.reports[1].attribution.complexity_introduced, 1);
+    assert.equal(manifest.reports[1].attribution.complexity_worsened, 4);
+    assert.equal(manifest.reports[2].attribution.dead_code_inherited, 6);
+    assert.match(logLines[0], /"attribution":\{"gate":"new-only","dead_code_introduced":2/);
+    assert.match(logLines[1], /"attribution":\{"gate":"new-only","dead_code_introduced":0/);
     assert.equal(
       readFileSync(path.join(reportDir, manifest.reports[0].stderr_file), "utf8"),
       "x".repeat(60 * 1024),
